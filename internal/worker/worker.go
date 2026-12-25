@@ -28,7 +28,8 @@ type Config struct {
 	ID          string
 	Concurrency int
 	Lease       time.Duration
-	// Heartbeat must be well under Lease, so one missed beat is harmless.
+	// Heartbeat is how often a lease is renewed. It must be well under Lease,
+	// so one missed beat is harmless.
 	Heartbeat time.Duration
 	// Poll is how long to wait before looking for work again when idle.
 	Poll         time.Duration
@@ -83,11 +84,14 @@ func (w *Worker) Run(ctx context.Context) {
 		// Claim only what can start now. A claimed job waiting for a slot
 		// would hold a lease while doing nothing.
 		free := w.cfg.Concurrency - len(slots)
+		// PostgreSQL starts the lease after this moment, so measuring from here
+		// never makes the worker believe it has longer than it does.
+		leaseEnds := time.Now().Add(w.cfg.Lease)
 		claimed := w.claim(ctx, free)
 		for _, job := range claimed {
 			slots <- struct{}{}
 			jobs.Go(func() {
-				w.execute(job)
+				w.execute(job, leaseEnds)
 				<-slots
 				select {
 				case freed <- struct{}{}:
@@ -125,9 +129,10 @@ func (w *Worker) claim(ctx context.Context, limit int) []store.Job {
 	if limit == 0 {
 		return nil
 	}
-	// Shutdown must not interrupt a claim: it could commit without the worker
-	// learning of it, leaving the job stuck until its lease expires.
-	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.cfg.Heartbeat)
+	// Giving up on a claim is costly: PostgreSQL may have committed it, leaving
+	// the job leased with nobody running it. So shutdown does not interrupt a
+	// claim, and the reply is useful until much of the lease has passed.
+	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.cfg.Lease/2)
 	defer cancel()
 	jobs, err := w.store.Claim(claimCtx, w.cfg.ID, w.cfg.Lease, limit)
 	if err != nil {
@@ -156,9 +161,8 @@ func (w *Worker) reapLoop(ctx context.Context) {
 // execute runs one attempt and records its result. It returns only when the
 // handler has returned, so a stuck handler keeps its slot and the concurrency
 // limit stays true.
-func (w *Worker) execute(job store.Job) {
+func (w *Worker) execute(job store.Job, leaseEnds time.Time) {
 	log := w.log.With("job", job.ID, "type", job.Type, "token", job.FencingToken)
-	leaseEnds := time.Now().Add(w.cfg.Lease)
 
 	stopCtx, stop := context.WithCancelCause(context.Background())
 	defer stop(nil)
@@ -214,7 +218,8 @@ func (w *Worker) call(ctx context.Context, job store.Job) (err error) {
 func (w *Worker) beat(job store.Job, leaseEnds time.Time, stop context.CancelCauseFunc, log *slog.Logger) time.Time {
 	// Measured from before the call, so the local estimate is never late.
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), w.cfg.Heartbeat)
+	// A third of the lease leaves time for another try if this one fails.
+	ctx, cancel := context.WithTimeout(context.Background(), w.cfg.Lease/3)
 	defer cancel()
 	err := w.store.Heartbeat(ctx, job.ID, job.FencingToken, w.cfg.Lease)
 	switch {
