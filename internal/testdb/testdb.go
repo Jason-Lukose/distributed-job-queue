@@ -73,3 +73,25 @@ func New(t *testing.T) *pgxpool.Pool {
 	t.Cleanup(pool.Close)
 	return pool
 }
+
+// Cut makes the pool's database unreachable: it drops every connection and
+// refuses new ones, as a crashed or restarting server would. Call the returned
+// function to bring the database back.
+func Cut(t *testing.T, pool *pgxpool.Pool) (restore func()) {
+	t.Helper()
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, baseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	name := pool.Config().ConnConfig.Database
+	exec := func(sql string) {
+		if _, err := admin.Exec(ctx, sql); err != nil {
+			t.Error(err)
+		}
+	}
+	exec("ALTER DATABASE " + name + " ALLOW_CONNECTIONS false")
+	exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + name + "'")
+	return func() { exec("ALTER DATABASE " + name + " ALLOW_CONNECTIONS true") }
+}

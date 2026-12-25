@@ -90,6 +90,9 @@ func toStatus(err error) error {
 		return err
 	}
 	var pgErr *pgconn.PgError
+	var connectErr *pgconn.ConnectError
+	// The job may or may not have been stored; the key makes a retry safe.
+	unavailable := status.Error(codes.Unavailable, "database unavailable; retry with the same idempotency key")
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
@@ -101,12 +104,14 @@ func toStatus(err error) error {
 		return status.Error(codes.DeadlineExceeded, "request timed out")
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, "request cancelled")
+	// Whatever the reason, a failure to connect means nothing ran.
+	case errors.As(err, &connectErr):
+		return unavailable
 	// Classes 08, 53, and 57 mean the server is unreachable, full, or stopping.
 	case errors.As(err, &pgErr) && !slices.Contains([]string{"08", "53", "57"}, pgErr.Code[:2]):
 		return status.Error(codes.Internal, "internal error")
 	default:
-		// The job may or may not have been stored; the key makes a retry safe.
-		return status.Error(codes.Unavailable, "database unavailable; retry with the same idempotency key")
+		return unavailable
 	}
 }
 

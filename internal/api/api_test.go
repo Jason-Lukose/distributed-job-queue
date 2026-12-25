@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -191,22 +192,77 @@ func TestListPaging(t *testing.T) {
 	wantCode(t, "large page", err, codes.InvalidArgument)
 }
 
-// Rule 1: with no database there must be an error, never success.
-func TestDatabaseDownIsNeverSuccess(t *testing.T) {
+// Rule 1: during an outage there must be errors, never false success, and the
+// service must recover without a restart.
+func TestDatabaseOutageIsNeverFalseSuccess(t *testing.T) {
 	t.Parallel()
 	c := setup(t)
 	ctx := context.Background()
-	jobs := pb.JobQueueService_ServiceDesc.ServiceName
-	if r, err := c.health.Check(ctx, &healthpb.HealthCheckRequest{Service: jobs}); err != nil || r.Status != healthpb.HealthCheckResponse_SERVING {
-		t.Fatalf("health = %v, err=%v", r, err)
+	ready := func() healthpb.HealthCheckResponse_ServingStatus {
+		r, err := c.health.Check(ctx, &healthpb.HealthCheckRequest{Service: pb.JobQueueService_ServiceDesc.ServiceName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Status
 	}
-	c.pool.Close()
-	_, err := c.SubmitJob(ctx, request(nil))
-	wantCode(t, "submit", err, codes.Unavailable)
-	if r, err := c.health.Check(ctx, &healthpb.HealthCheckRequest{Service: jobs}); err != nil || r.Status != healthpb.HealthCheckResponse_NOT_SERVING {
-		t.Errorf("readiness = %v, err=%v", r, err)
+	if ready() != healthpb.HealthCheckResponse_SERVING {
+		t.Fatal("not ready before the outage")
+	}
+
+	// Keep submitting while connections are cut under the requests.
+	var (
+		mu       sync.Mutex
+		accepted []string
+		failed   int
+		codeSeen = map[codes.Code]int{}
+		wg       sync.WaitGroup
+	)
+	stop := make(chan struct{})
+	for range 8 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				r, err := c.SubmitJob(ctx, request(nil))
+				mu.Lock()
+				if err == nil {
+					accepted = append(accepted, r.Job.Id)
+				} else {
+					failed++
+					codeSeen[status.Code(err)]++
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	time.Sleep(200 * time.Millisecond)
+	restore := testdb.Cut(t, c.pool)
+	time.Sleep(200 * time.Millisecond)
+	if ready() != healthpb.HealthCheckResponse_NOT_SERVING {
+		t.Error("still ready during the outage")
 	}
 	if r, err := c.health.Check(ctx, &healthpb.HealthCheckRequest{}); err != nil || r.Status != healthpb.HealthCheckResponse_SERVING {
-		t.Errorf("liveness = %v, err=%v", r, err)
+		t.Errorf("liveness during the outage = %v, err=%v", r, err)
+	}
+	close(stop)
+	wg.Wait()
+	restore()
+
+	if codeSeen[codes.Unavailable] != failed {
+		t.Errorf("errors during the outage = %v, want only Unavailable", codeSeen)
+	}
+	if failed == 0 || len(accepted) == 0 {
+		t.Fatalf("accepted=%d failed=%d, want some of each", len(accepted), failed)
+	}
+	if _, err := c.SubmitJob(ctx, request(nil)); err != nil {
+		t.Errorf("did not recover: %v", err)
+	}
+	for _, id := range accepted {
+		if _, err := c.GetJob(ctx, &pb.GetJobRequest{TenantId: "acme", JobId: id}); err != nil {
+			t.Fatalf("accepted job %s: %v", id, err)
+		}
 	}
 }
