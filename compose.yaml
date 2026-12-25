@@ -1,0 +1,72 @@
+name: jobqueue
+
+x-db: &db
+  PGHOST: postgres
+  PGUSER: jobqueue
+  PGDATABASE: jobqueue
+  PGSSLMODE: disable
+  PGPASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: jobqueue
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+    volumes: [data:/var/lib/postgresql]
+    healthcheck:
+      # Checked over TCP: during first-time setup only the local socket answers.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, jobqueue]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  migrate:
+    image: jobqueue-migrate:local
+    build: { context: ., target: migrate }
+    environment: *db
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    image: jobqueue-api:local
+    build: { context: ., target: api }
+    environment:
+      <<: *db
+      LISTEN_ADDR: ":50051"
+    # Reachable from this machine only: there is no authentication yet.
+    ports: ["127.0.0.1:${API_PORT-50051}:50051"]
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    image: jobqueue-worker:local
+    build: { context: ., target: worker }
+    environment:
+      <<: *db
+      CALLBACK_ALLOWLIST: testserver:8080
+      WORKER_LEASE: ${WORKER_LEASE:-30s}
+      WORKER_HEARTBEAT: ${WORKER_HEARTBEAT:-10s}
+    restart: unless-stopped
+    # Longer than the worker's own shutdown and stop grace periods together.
+    stop_grace_period: 60s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  testserver:
+    image: jobqueue-testserver:local
+    build: { context: ., target: testserver }
+    environment:
+      LISTEN_ADDR: ":8080"
+
+  check:
+    image: jobqueue-check:local
+    build: { context: ., target: check }
+    profiles: [tools]
+    environment:
+      API_ADDR: api:50051
+      CALLBACK_URL: http://testserver:8080
+
+volumes:
+  data:

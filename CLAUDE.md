@@ -7,22 +7,25 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 1 (correct on one machine), planning
-Done: requirements reviewed, tool versions checked, `PLAN.md` drafted
-Next: approval of `PLAN.md`, then task 1.1
-Known issues: no code exists yet
+Milestone: 1 (correct on one machine), built; waiting for Jason's review and the design quiz
+Done: tasks 1.1 to 1.14; acceptance checks passed from a fresh clone
+Next: Milestone 2 (outbox, Kafka, multiple workers, reaper and scheduler services), only after approval
+Known issues:
+- Stale results are counted in memory only until metrics arrive (Q-26)
+- Priority is stored but does not affect order yet (Q-16)
+- To settle in Milestone 2: Kafka lag will not include running jobs, because offsets are committed at claim time
 
 ## Commands
 
-None of these exist yet. Each is created by the `PLAN.md` task shown; remove the task number once it works.
-
-- Setup: `make setup` (1.1), only needed for development outside Docker
-- Run: `make up` (1.12), needs only Docker
-- Test: `make test` (1.1), always with `-race`
-- Lint: `make lint` (1.1)
-- Everything CI runs: `make verify` (1.2)
+- Setup: `make setup` installs pinned tools into `./bin` (development only; needs Go 1.27)
+- Run: `make up`, then `make smoke` (needs only Docker)
+- Test: `make test` (needs Docker; always runs with `-race`)
+- Lint: `make lint`
+- Everything CI runs: `make verify`; it must pass before every commit
+- Crash check: `make crash-check` (three runs in parallel)
+- After editing `.proto` files: `make generate`
 - Benchmark: Milestone 4
-- Tear down: `make down` (1.12)
+- Tear down: `make down` (also deletes local data)
 
 ## Architecture
 
@@ -38,15 +41,18 @@ Client -> gRPC API -> PostgreSQL (job + outbox row, one transaction)
 
 PostgreSQL is the source of truth. Kafka only delivers work. If they disagree, PostgreSQL wins.
 
-Planned layout:
+Milestone 1: the worker process also runs the reaper loop. It moves to its own service in Milestone 2.
+
+Where things live:
 
 - `proto/jobqueue/v1/`: API definition; generated code in `gen/`
-- `cmd/api`, `cmd/worker`: one binary per service (`cmd/publisher`, `cmd/scheduler` arrive in Milestone 2)
-- `internal/store`: every SQL statement and state transition
-- `internal/api`: gRPC handlers and validation
-- `internal/worker`: claim loop, heartbeats, shutdown
+- `cmd/`: one folder per binary: `api`, `worker`, `migrate`, `testserver`, and `check` (smoke and invariant checker)
+- `internal/store`: every SQL statement and state transition; `lease.go` holds what workers do
+- `internal/api`: gRPC handlers, validation, error codes, health
+- `internal/worker`: claim loop, heartbeats, reaper loop, shutdown
 - `internal/handlers`: `checksum`, `http_callback`, `flaky`
-- `migrations/`: SQL migrations
+- `internal/testdb`: a fresh PostgreSQL database for each test
+- `migrations/`, `compose.yaml`, `Dockerfile`, `scripts/crash-check.sh`
 - `docs/adr/`, `docs/ACCEPTANCE.md`, `docs/results/`
 
 ## Rules that must never break
@@ -58,7 +64,7 @@ Planned layout:
 
 ## Conventions
 
-- **State changes:** only `internal/store` changes job state. Each transition is one guarded SQL statement or transaction that checks the current status; a worker's transition also checks the fencing token and an unexpired lease.
+- **State changes:** only `internal/store` changes job state. Each transition is one guarded SQL statement or transaction (`lockThenQuery` when it depends on a lease or attempt row) that checks the current status; a worker's transition also checks the fencing token and an unexpired lease.
 - **Time:** leases and due times use the PostgreSQL clock, never a worker's clock.
 - **Errors:** wrap with `%w`; handlers mark an error permanent or temporary; unknown errors are temporary. gRPC codes are mapped in one place.
 - **Logs:** structured `slog`, with job ID and fencing token. Never log payloads, idempotency keys, or credentials.
@@ -71,17 +77,17 @@ Planned layout:
 
 ## Decisions
 
-Agreed on 2026-12-24. ADRs are written in the task that implements each one.
-
-- Cancelling a running job takes effect at once; the worker's later result is rejected.
-- Every claim uses up an attempt, including one lost to a crash.
-- `RetryJob` replays a dead job under the same ID with a fresh attempt budget; error history is kept.
-
-Other design choices proposed for approval are in `PLAN.md`.
+1. [PostgreSQL is the source of truth](docs/adr/0001-postgresql-is-the-source-of-truth.md)
+2. [Leases and fencing tokens](docs/adr/0002-leases-and-fencing-tokens.md)
+3. [At-least-once delivery](docs/adr/0003-at-least-once-delivery.md)
+4. [Idempotent submission](docs/adr/0004-idempotent-submission.md)
+5. [Attempts, crashes, and replay](docs/adr/0005-attempts-and-replay.md): a clean shutdown refunds the attempt, a crash does not
+6. [Cancellation takes effect at once](docs/adr/0006-cancellation.md)
 
 ## Measured results
 
-None yet. Never write an estimate here.
+Never write an estimate here. No performance figures yet.
 
 | Metric | Value | Date | Raw output |
 |---|---|---|---|
+| Accepted jobs lost when the only worker is killed (3 runs of 300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m1-crash-check.md) |
