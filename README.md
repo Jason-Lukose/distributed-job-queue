@@ -2,7 +2,7 @@
 
 Applications often need slow or unreliable work, such as sending webhooks or processing files, to finish even when a server crashes. This service accepts those jobs over gRPC, runs them on workers, and keeps accepted jobs safe when a worker, the scheduler, or Kafka fails.
 
-**Status:** Milestone 3 of 5. The system runs on Docker Compose or on a local Kubernetes cluster, with autoscaling, a dashboard, alerts, and traces. Load testing comes next; see [PLAN.md](PLAN.md).
+**Status:** Milestone 3 of 5. The system runs on Docker Compose or on a local Kubernetes cluster, with autoscaling, a dashboard, alerts, and traces. Priorities and per-tenant limits come next, then load testing; see [PLAN.md](PLAN.md).
 
 ## Quick start
 

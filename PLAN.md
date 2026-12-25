@@ -1,45 +1,49 @@
-# Plan: Milestone 3, Kubernetes
+# Plan: priorities and tenant limits
 
-**Status:** built; waiting for review and merge. [Results](docs/results/2026-12-25-m3-kubernetes.md).
+**Status:** draft, waiting for Jason's approval. No code yet.
 
-**Goal:** one command installs the whole system on a local Kubernetes cluster, where workers scale with the work, and dashboards, traces, and alerts show what it is doing. This completes the MVP.
+**Goal:** urgent jobs start sooner without starving the rest, and no tenant can take over the system.
 
-**Covers:** Q-23 to Q-28. Finished plans: [Milestone 1](docs/plans/milestone-1.md), [Milestone 2](docs/plans/milestone-2.md).
+**Covers:** Q-16 and Q-17. They come before load testing because they change how jobs are submitted and claimed. Finished plans: [Milestone 1](docs/plans/milestone-1.md), [Milestone 2](docs/plans/milestone-2.md), [Milestone 3](docs/plans/milestone-3.md).
 
-**Not in this milestone:** load targets and the formal failure tests F-1 to F-6 (Milestone 4); Terraform and GKE (Milestone 5). Everything here runs locally for free.
+**Not included:** load targets (Milestone 4), and an API for changing limits. That waits for login (Q-30); without it, any caller could raise their own limit.
 
 ## How it will work
 
 ```text
-kind cluster
-  jobqueue chart:  API x2, publisher x2, scheduler x2, workers x2 to 12, migration job
-  local add-ons:   PostgreSQL, Kafka, test server (one of each)
-  KEDA:            waiting + running jobs -> number of workers
-  Prometheus:      scrapes every service -> Grafana dashboard, alerts
-  Jaeger:          one trace per job, from SubmitJob to the handler
+SubmitJob -> rate limit -> job + outbox row -> publisher -> jobs.ready.high
+             (too fast:                                  -> jobs.ready       (normal)
+              refused)                                   -> jobs.ready.low
+                                                                |
+   worker with a free slot picks a topic by share, then claims the job
+                                                                |
+             tenant below its running limit?  yes -> run
+                                              no  -> held in PostgreSQL until
+                                                     one of its jobs ends
 ```
-
-`make up` with Docker Compose stays as the quick way to run the system.
 
 ## Design choices to approve
 
 | Topic | Proposal | Why, and the downside accepted |
 |---|---|---|
-| Autoscaling signal | KEDA adds two numbers: Kafka lag (waiting) and running jobs from PostgreSQL. Aim for one worker per 8, its number of slots | Offsets are committed at claim time, so lag alone would remove busy workers. KEDA normally follows the *highest* signal; its `scalingModifiers` formula can add them. KEDA then needs PostgreSQL access: a separate login that can read only the `status` column. |
-| Worker limits | 2 to 12. Scale up at once; scale down slowly | 12 is the partition count, so more would sit idle. At least 2, so losing one does not stop work. |
-| Scaling down safely | Pods get 60 s to stop. Unfinished jobs are released and their attempt refunded, as today | A long job can still be interrupted and rerun. |
-| Database changes | A migration job runs before each install or upgrade. Changes must work with the previous version too | Old and new pods overlap during an upgrade. Removing a column will take two releases. |
-| Queue metrics | The lead scheduler measures queue depth and the oldest waiting job. Other metrics come from the service that does the work | Avoids every replica running the same query. If no scheduler leads, the metric disappears, so an alert covers that too. |
-| Metric labels | Job type and outcome only, never tenant or job ID | Those would create unlimited time series. Traces and logs carry job IDs. |
-| Tracing | The trace context is saved with the job in PostgreSQL. The publisher and the worker both continue it. Kafka messages still carry only the job ID | Works for delayed jobs, retries, and messages sent again. Adds one column. |
-| Health checks | API: as now. Publisher and scheduler: fail if their loop stops moving. Worker: only that the process answers. No pod is restarted because PostgreSQL or Kafka is down | Restarting pods does not fix a database outage and would interrupt jobs. |
-| PostgreSQL and Kafka | Simple single copies in a separate local chart. The main chart takes their addresses as settings | Production would use managed services or operators. This says nothing about database failover. |
-| gRPC balancing | A headless service, with the client spreading calls | gRPC keeps one connection open, so a normal service would send all calls to one pod. |
+| Priority order | One Kafka topic for each priority. When all three have jobs waiting, slots go 6 to high, 3 to normal, 1 to low. An empty topic's turn passes to the others | Low always gets a share, so it cannot starve. High is favoured, not guaranteed to go first. A running job is never interrupted, so a high job still waits for a free slot. |
+| Rate limit | Limits each tenant's `SubmitJob` calls per second, with room for a short burst. Over it, the call fails with `RESOURCE_EXHAUSTED` | Refused before anything is accepted, so rule 2 holds. The count is kept in PostgreSQL so that all API copies share it. That adds a small write to every submission; Milestone 4 will measure its cost. |
+| Repeated submissions | A repeat of an accepted job still returns the original, even over the limit | Q-03 requires it. A repeat does use up some of the rate. |
+| Running limit | Limits each tenant's running jobs. It is checked at the claim, under a lock for that tenant | Without the lock, two workers could each see one free place and both take it. Claims for one tenant then happen one at a time. |
+| Counting running jobs | Count the rows each time, using an index | A stored counter could drift after a crash. A crashed worker's jobs count until they are reaped. |
+| Jobs over the running limit | The job stays `queued`, uses no attempt, and is marked as held. Its Kafka message is dropped, so other tenants' jobs behind it move on | Leaving it in Kafka would block its partition. |
+| Restarting held jobs | When a job finishes, the same transaction announces the tenant's next held job. The scheduler also looks on every tick, for cancelled and reaped jobs, raised limits, and anything missed | The scheduler alone would add up to half a second to every job of a busy tenant. |
+| Order of held jobs | By due time, with normal treated as 1 minute later and low as 5 minutes later | A low job waits longer, but newer jobs cannot pass it forever. |
+| Settings | Defaults for everyone in the Helm chart, with exceptions for single tenants in a `tenants` table, changed with SQL | Simple, but needs database access. |
+| Autoscaling | Add the lag of all three topics to the running jobs. Held jobs do not count | More workers cannot help a tenant that is at its limit. |
+| Metrics | Add a `priority` label to waiting time. Count held jobs and refused submissions in total, never by tenant. Leave held jobs out of the "waiting too long" alert | Three priorities are safe as a label; tenants are not. A tenant at its limit is normal, not an outage. This needs a small change to the metrics rule in `CLAUDE.md`. |
 
-## Decided on 2026-12-24
+**Upgrades.** Today's topic becomes the normal one, so old and new versions can run together. Until the upgrade ends, old workers ignore the two new topics and do not enforce the running limit.
 
-1. **Monitoring:** the community `kube-prometheus-stack` chart, with unused parts switched off.
-2. **SHOULD items:** priorities (Q-16) and tenant limits (Q-17) right after this milestone, before load testing, because they change how jobs are claimed. Login and TLS (Q-30) before the cloud demo. The dashboard page (Q-22) last.
+## Decisions for Jason
+
+1. **Default limits.** I recommend turning them on for every tenant: 48 running jobs, which is half of what 12 workers can run, and 100 submissions a second with bursts of 200. The other choice is no limit unless one is set for a tenant. That surprises nobody, but protects nothing until someone acts.
+2. **Priority shares.** I recommend 6, 3, and 1. A steeper split, such as 16, 4, and 1, speeds up high jobs but makes low ones wait much longer.
 
 ## Tasks
 
@@ -47,42 +51,28 @@ Each task is finished only when its proof passes. Test names are what will be cr
 
 | # | Task | Covers | Proof |
 |---|---|---|---|
-| 3.1 | Metrics and health endpoint in every service, on a separate port | Q-26 | `store: TestEveryRequiredMetricIsExported` runs jobs that succeed, retry, die, lose a lease, and finish late, then checks each number; `scheduler: TestOnlyLeaderReportsQueue`; health tests with a stuck loop and with PostgreSQL down |
-| 3.2 | Tracing from `SubmitJob` to the handler | Q-27 | `tracing: TestOneTraceFromSubmitToHandler` through real Kafka, including a retry and a delayed job |
-| 3.3 | Retry failed offset commits, so lag stays true | Q-25 | `queue: TestFailedCommitIsRetried`: lag reaches 0 without a new message |
-| 3.4 | Helm chart: four services, migration job, probes, resource requests, disruption budgets, non-root with a read-only disk | Q-23, Q-24 | `helm lint` and `kubeconform` in `make verify`; a test that every pod sets the required fields |
-| 3.5 | Local cluster: kind, add-ons, `make k8s-up`, `make k8s-smoke`, `make k8s-down` | Q-24 | `make k8s-up && make k8s-smoke` from a fresh clone |
-| 3.6 | Autoscaling with KEDA | Q-25 | `make k8s-scale-check`: a burst of jobs raises workers from 2; busy workers stay while lag is 0; workers return to 2; no lease expires and no attempt is wasted |
-| 3.7 | Grafana dashboard and alerts, stored as code | Q-26, Q-28 | `promtool test rules` for each alert, firing and not firing; `make k8s-alert-check` stops the workers and creates dead jobs, then sees both alerts reach Alertmanager |
-| 3.8 | Upgrade and node drain under load | Q-24, rule 2 | `make k8s-upgrade-check`: upgrade and drain while jobs run; 0 missing, unfinished, or wrongly dead, and proof that pods were replaced while busy |
-| 3.9 | CI job that installs the chart on kind and runs the smoke test | G-03 | The job passes on the pull request |
-| 3.10 | ADRs (autoscaling signal, tracing through the outbox, health checks); update the README with a dashboard screenshot, `docs/ACCEPTANCE.md`, `CLAUDE.md` | G-01, G-04, G-07 | Every requirement above maps to a passing check |
+| 1 | Three topics, chosen by priority; workers pick by share | Q-16 | `queue: TestSharesHoldUnderBacklog` counts what is received with all topics full; `queue: TestEmptyTopicGivesUpItsTurn`; `queue: TestLowIsNotStarved` keeps high full throughout |
+| 2 | Table for tenant limits, columns, and indexes | Q-17 | `store: TestMigrationsUpDownUp` and `TestMigrationYieldsToTraffic`; the previous version's queries still work on the new schema |
+| 3 | Running limit at the claim, and holding jobs | Q-17 | `store: TestRunningLimitHoldsUnderConcurrency`: 20 claimers with `-race` never exceed it; `store: TestHeldJobKeepsAttemptAndDoesNotBlockOthers` |
+| 4 | Restarting held jobs | Q-17, rule 2 | `store: TestEveryEndingFreesAPlace` (success, failure, release, cancel, reap); `scheduler: TestMissedHeldJobIsFound`; `store: TestHeldLowJobIsNotStarved` |
+| 5 | Rate limit in the API | Q-17, Q-03 | `api: TestRateLimitIsSharedByReplicas`; `api: TestRepeatOverLimitReturnsOriginal`; `api: TestOneTenantDoesNotSlowAnother` |
+| 6 | Autoscaling, metrics, dashboard, and alerts | Q-25, Q-26, Q-28 | `make k8s-lint`, `make alerts`; `make k8s-scale-check` with jobs in all three topics |
+| 7 | Checker: spread jobs over priorities and tenants, and add a fairness check | Q-16, Q-17 | `make fairness-check`: one tenant floods the queue while another submits a few jobs. The flood never exceeds its limit, the other tenant's jobs start promptly, and low jobs finish while high ones keep arriving |
+| 8 | ADRs for priorities and tenant limits; update the README, `docs/ACCEPTANCE.md`, and `CLAUDE.md` | G-01, G-04 | Both requirements map to a passing check |
 
-**Order:** 3.1 to 3.3 change Go code. 3.4 and 3.5 come next, then 3.6 and 3.7, which do not depend on each other. 3.8 to 3.10 come last. As before, each safeguard is broken on purpose to confirm that a test notices, and an independent agent reviews the result.
+**Order:** 1 stands alone. 2 to 5 follow in order. 6 to 8 come last. As before, each safeguard is broken on purpose to confirm that a test notices, and an independent agent reviews the result.
 
-## Tools
-
-Checked on 2026-12-24. All are free and run locally. `make setup` would install the command-line tools into `./bin`, not system-wide.
-
-| Tool | Version | Note |
-|---|---|---|
-| kind | 0.33.0, node image 1.36.4 | kind's default is Kubernetes 1.37, but KEDA 2.21 is tested only on 1.34 to 1.36 |
-| KEDA | 2.21.2 | |
-| Helm | 4.3.3 | |
-| kubeconform | 0.8.0 | Checks manifests against the Kubernetes schemas |
-| kube-prometheus-stack | 96.9.5 | Prometheus, Alertmanager, Grafana |
-| Jaeger | 2.23.0 | Shows traces |
-| Prometheus Go client | 1.25.0 | |
-| OpenTelemetry Go | 1.48.0 | |
+No new tools or services are needed.
 
 ## Risks
 
-- **Memory:** Docker has about 8 GB here. If the cluster, monitoring, and 12 workers do not fit, I will lower limits first and tell you before asking for more memory.
-- **Scaling delay:** KEDA checks on an interval and pods take time to start, so short bursts may finish before new workers help. The check will use a long enough burst, and real timings will be reported.
-- **Wrong lag:** repeated announcements count as lag until a worker drops them, which can add workers briefly. That wastes a little capacity but cannot lose a job.
+- **Speed:** both limits add work in PostgreSQL to every job, and Milestone 4 aims for 1,000 submissions a second. If the rate limit proves too slow, each API copy can reserve its share in batches, at the cost of a less exact limit.
+- **Lost held jobs:** holding a job is a new way to strand one. That is why the scheduler looks for them itself, and why the failure checks are repeated with limits on.
+- **Existing checks:** they use one tenant, which the default limits would slow down. Task 7 spreads them over several, so their results stay comparable.
+- **More Kafka connections:** a worker may need one consumer for each topic. Task 1 starts by confirming the simplest way to pick between topics.
 
-## End of milestone
+## End of this step
 
-1. Run `make verify` and every `k8s` check from a fresh clone and show the real output.
-2. Quiz Jason on Milestone 3, plus any questions still owed.
+1. Run `make verify`, `make fairness-check`, `make failure-check`, and every `k8s` check from a fresh clone, and show the real output.
+2. Quiz Jason on these choices, plus the 15 questions still owed.
 3. Update `CLAUDE.md`, then stop for approval of Milestone 4.

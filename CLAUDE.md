@@ -7,9 +7,9 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 3 (Kubernetes), built; waiting for Jason's review and the merge of PR 5
-Done: Milestones 1 and 2, merged 2026-12-24; acceptance checks passed from fresh clones
-Next: merge, then a short plan for Q-16 (priorities) and Q-17 (tenant limits), then Milestone 4 (load tests). The design quiz for Milestones 1 to 3 is still owed
+Milestone: between 3 and 4: priorities (Q-16) and tenant limits (Q-17); plan drafted, waiting for Jason's approval
+Done: Milestones 1 and 2, merged 2026-12-24; Milestone 3, merged 2026-12-25. Acceptance checks passed from fresh clones
+Next: build it once approved, then plan Milestone 4 (load tests). The design quiz for Milestones 1 to 3 is still owed
 Known issues:
 - Priority is stored but does not affect order yet (Q-16)
 - Jobs can wait behind a busy worker while another is idle (ADR 8), and removing a worker can restart a long job
