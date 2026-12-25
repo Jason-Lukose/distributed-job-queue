@@ -1,14 +1,15 @@
 # Added to compose.yaml during benchmarks.
 services:
   postgres:
-    # The first setting keeps count of every statement. The other two make each
-    # flush to disk take longer: PostgreSQL waits this many microseconds first,
-    # and other commits can join in meanwhile, as they would on a slow disk.
-    command:
-      - postgres
-      - -cshared_preload_libraries=${PG_PRELOAD-pg_stat_statements}
-      - -ccommit_delay=${DISK_US:-0}
-      - -ccommit_siblings=0
+    build: { context: deploy/bench, dockerfile: postgres.Dockerfile }
+    image: jobqueue-bench-postgres:local
+    environment:
+      LD_PRELOAD: /usr/local/lib/slowdisk.so
+      DISK_US: "${DISK_US:-0}"
+    # Keeps count of every statement.
+    command: [postgres, "-cshared_preload_libraries=${PG_PRELOAD-pg_stat_statements}"]
+  api:
+    environment: { DB_MAX_CONNS: "${API_CONNS:-20}" }
   k6:
     image: grafana/k6:2.4.0
     profiles: [tools]

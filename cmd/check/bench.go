@@ -25,7 +25,7 @@ const tryFor = 10 * time.Second
 // bench submits small jobs at a fixed rate, waits for the backlog to clear, and
 // looks up every accepted ID in PostgreSQL. It reads the database directly:
 // asking the API for hundreds of thousands of jobs would take too long.
-func (c checker) bench(ctx context.Context, rate int, length time.Duration) error {
+func (c checker) bench(ctx context.Context, rate int, length time.Duration, analyze bool) error {
 	pool, err := app.OpenDB(ctx, 2)
 	if err != nil {
 		return err
@@ -41,16 +41,22 @@ func (c checker) bench(ctx context.Context, rate int, length time.Duration) erro
 	}
 	// PostgreSQL plans badly until it has counted a new table's rows, which it
 	// first does after a minute or so. A database that has been in use has them.
-	if _, err := pool.Exec(ctx, `ANALYZE`); err != nil {
-		return fmt.Errorf("analyze: %w", err)
+	if analyze {
+		if _, err := pool.Exec(ctx, `ANALYZE`); err != nil {
+			return fmt.Errorf("analyze: %w", err)
+		}
 	}
+	fmt.Println("row counts refreshed after the warm-up:", analyze)
 
 	r, err := c.steady(ctx, pool, rate, length)
 	if err != nil {
 		return err
 	}
 	r.print(rate, length)
-	return errors.Join(r.verdict(), r.timeline(ctx, pool))
+	// Shown even when the wait ran out of time, which is when it matters most.
+	late, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	return errors.Join(r.verdict(), r.timeline(late, pool))
 }
 
 type benchResult struct {
@@ -60,8 +66,8 @@ type benchResult struct {
 	accepted []string
 	drained  time.Duration // from the last submission until no job was left
 
-	missing, unfinished, dead, unclaimed int
-	waitP50, waitP99                     float64
+	missing, unfinished, dead, unclaimed, shared int
+	waitP50, waitP99                             float64
 }
 
 func (c checker) steady(ctx context.Context, pool *pgxpool.Pool, rate int, length time.Duration) (*benchResult, error) {
@@ -106,9 +112,10 @@ func (c checker) steady(ctx context.Context, pool *pgxpool.Pool, rate int, lengt
 		SELECT count(*) FILTER (WHERE j.id IS NULL),
 			count(*) FILTER (WHERE j.status IN ('queued', 'running')),
 			count(*) FILTER (WHERE j.status NOT IN ('queued', 'running', 'succeeded')),
-			(SELECT count(*) FROM jobs WHERE tenant_id = ANY($2)) - count(j.id)
+			(SELECT count(*) FROM jobs WHERE tenant_id = ANY($2)) - count(DISTINCT j.id),
+			count(*) - count(DISTINCT a.id)
 		FROM unnest($1::uuid[]) a (id) LEFT JOIN jobs j USING (id)`, r.accepted, r.tenants).
-		Scan(&r.missing, &r.unfinished, &r.dead, &r.unclaimed)
+		Scan(&r.missing, &r.unfinished, &r.dead, &r.unclaimed, &r.shared)
 	if err == nil {
 		err = pool.QueryRow(ctx, `
 			SELECT COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY w), 0), COALESCE(percentile_cont(0.99) WITHIN GROUP (ORDER BY w), 0)
@@ -134,10 +141,13 @@ func (r *benchResult) print(rate int, length time.Duration) {
 			failed++
 		}
 	}
-	last := r.samples[len(r.samples)-1]
+	took := length
+	for _, s := range r.samples {
+		took = max(took, s.Due+s.Took)
+	}
 	fmt.Printf("planned:        %d a second for %s\n", rate, length)
 	fmt.Printf("accepted:       %d of %d (%.1f a second)\n", len(r.accepted), len(r.samples),
-		float64(len(r.accepted))/max(length, last.Due+last.Took).Seconds())
+		float64(len(r.accepted))/took.Seconds())
 	fmt.Printf("not accepted:   %d; %d more needed a second try\n", failed, retried-min(retried, failed))
 	fmt.Printf("latency ms:     p50 %.1f, p95 %.1f, p99 %.1f, max %.1f\n",
 		ms(loadgen.Percentile(r.samples, 50, loadgen.Took)), ms(loadgen.Percentile(r.samples, 95, loadgen.Took)),
@@ -159,6 +169,8 @@ func (r *benchResult) verdict() error {
 		return errors.New("nothing was accepted")
 	case r.missing+r.unfinished > 0:
 		return errors.New("accepted jobs were lost or did not finish")
+	case r.shared > 0:
+		return fmt.Errorf("%d submissions were given the ID of another job", r.shared)
 	case r.dead > 0:
 		return errors.New("jobs that cannot fail ended dead")
 	}

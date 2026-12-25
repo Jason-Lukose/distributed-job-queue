@@ -5,7 +5,10 @@
 # Usage: scripts/bench.sh <submissions a second> <time, such as 60s>
 #   DISK_MS=3  time added to every flush to disk. Docker on a Mac reports a flush
 #            as done after about 0.07 ms, before the data is on the physical
-#            disk, which takes about 3 ms on this one. 0 adds nothing.
+#            disk, which takes about 3 ms on this one. Timers round up, so 3 gives
+#            about 4 ms. 0 adds nothing.
+#   ANALYZE=0  do not refresh PostgreSQL's row counts before the run
+#   API_CONNS=20  database connections of the API
 #   WATCH=0  do not record CPU and PostgreSQL activity
 #   K6=1     use k6 instead of our own load generator
 set -euo pipefail
@@ -34,15 +37,17 @@ echo "date:      $(date -u '+%Y-%m-%d %H:%M UTC')"
 echo "commit:    $(git rev-parse --short HEAD)$changed"
 echo "hardware:  $(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m); $(docker info --format \
   'Docker {{.ServerVersion}} with {{.NCPU}} CPUs and {{.MemTotal}} bytes of memory')"
-echo "command:   DISK_MS=$disk WATCH=$watch K6=${K6:-0} scripts/bench.sh $rate $length"
-[[ -z "${WORKERS:-}" ]] || echo "workers:   $WORKERS"
+echo "command:   DISK_MS=$disk WATCH=$watch K6=${K6:-0} ANALYZE=${ANALYZE:-1} API_CONNS=${API_CONNS:-20} scripts/bench.sh $rate $length"
+echo "workers:   ${WORKERS:-4} with ${WORKER_CONCURRENCY:-8} slots each"
+
+compose build postgres >/dev/null 2>&1 || { echo "FAIL: could not build the slow disk"; exit 1; }
 
 compose up --detach ${WORKERS:+--scale "worker=$WORKERS"} >/dev/null 2>&1 ||
   { echo "FAIL: the system did not start"; exit 1; }
 if [[ "$watch" == 1 ]]; then
   sql -c "CREATE EXTENSION pg_stat_statements" >/dev/null
-  docker stats --format '{{.Name}} {{.CPUPerc}}' \
-    $(docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME") >"$tmp/cpu" 2>/dev/null &
+  # Without names, it includes the load generator, which starts later.
+  docker stats --format '{{.Name}} {{.CPUPerc}}' >"$tmp/cpu" 2>/dev/null &
   # What each busy connection is waiting for, twice a second.
   sql >"$tmp/waits" 2>/dev/null <<'SQL' &
 SELECT COALESCE(wait_event_type || ':' || wait_event, 'running') FROM pg_stat_activity
@@ -56,18 +61,20 @@ if [[ "${K6:-0}" == 1 ]]; then
   compose run --rm --no-deps -T check bench -rate 100 -for 5s -wait 5m >/dev/null # warm up
   compose run --rm --no-deps -T -e RATE="$rate" -e LENGTH="$length" k6 run --quiet /k6.js || code=$?
 else
-  compose run --rm --no-deps -T check bench -rate "$rate" -for "$length" -wait 60m || code=$?
+  compose run --rm --no-deps -T check bench -rate "$rate" -for "$length" -wait 60m \
+    -analyze="${ANALYZE:-1}" || code=$?
 fi
 
 if [[ "$watch" == 1 ]]; then
   echo -e "\nCPU, average of the busiest half of the samples (100% is one core):"
-  tr -d '%' <"$tmp/cpu" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/^jobqueue-bench-//' | awk 'NF == 2 && $2 ~ /^[0-9.]+$/' |
+  tr -d '%' <"$tmp/cpu" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/-run-[0-9a-f]*//' | sed -n 's/^jobqueue-bench-//p' |
+    awk 'NF == 2 && $2 ~ /^[0-9.]+$/' |
     sort -k1,1 -k2,2nr | awk '
       function show() { for (i = 1; i <= (n + 1) / 2; i++) t += v[i]; printf "%7.0f%%  %s\n", t / int((n + 1) / 2), name; t = 0 }
       $1 != name { if (n) show(); n = 0; name = $1 } { v[++n] = $2 } END { if (n) show() }' | sort -nr
   echo -e "\nWhat busy PostgreSQL connections were doing (share of samples):"
-  grep -E '^[A-Za-z]+(:[A-Za-z]+)?$' "$tmp/waits" | sort | uniq -c | sort -nr | head -8 |
-    awk '{ n[NR] = $1; w[NR] = $2; t += $1 } END { for (i = 1; i <= NR; i++) printf "%6.0f%%  %s\n", 100 * n[i] / t, w[i] }'
+  grep -E '^[A-Za-z]+(:[A-Za-z]+)?$' "$tmp/waits" | sort | uniq -c | sort -nr |
+    awk '{ n[NR] = $1; w[NR] = $2; t += $1 } END { for (i = 1; i <= NR && i <= 8; i++) printf "%6.0f%%  %s\n", 100 * n[i] / t, w[i] }'
   echo -e "\nStatements that took the most time:\n  total s    calls  mean ms  statement"
   sql -F '|' -c "SELECT round(total_exec_time / 1000), calls, round(mean_exec_time::numeric, 2),
       left(regexp_replace(query, '\s+', ' ', 'g'), 90)
