@@ -35,10 +35,10 @@ func main() {
 				return err
 			}
 		}
-		if err := queue.EnsureTopic(ctx, kafka); err != nil {
+		if err := queue.EnsureTopics(ctx, kafka); err != nil {
 			return err
 		}
-		log.Info("topic is ready", "topic", kafka.Topic)
+		log.Info("topics are ready", "topics", kafka.Topics())
 		return nil
 	})
 }

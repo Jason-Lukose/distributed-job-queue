@@ -1,5 +1,5 @@
-// Package scheduler requeues jobs whose lease expired and announces the jobs
-// that are due. Any number of replicas may run; one leads and the rest wait to
+// Package scheduler requeues jobs whose lease expired, wakes held jobs whose
+// tenant has room, and announces the jobs that are due. Any number of replicas may run; one leads and the rest wait to
 // take over.
 //
 // The leader is whoever holds a PostgreSQL session advisory lock on a
@@ -163,7 +163,7 @@ func (s *Scheduler) lead(ctx context.Context, conn *pgx.Conn) error {
 	defer func() { stop(); <-measuring }()
 	for {
 		// A problem with one kind of work must not hold up the other.
-		if err := errors.Join(s.drain(ctx, conn, s.reap), s.drain(ctx, conn, s.dispatch)); err != nil {
+		if err := errors.Join(s.drain(ctx, conn, s.reap), s.drain(ctx, conn, s.wake), s.drain(ctx, conn, s.dispatch)); err != nil {
 			return err
 		}
 		select {
@@ -208,10 +208,18 @@ func (s *Scheduler) reap(ctx context.Context) (int, error) {
 	return requeued + dead, err
 }
 
+func (s *Scheduler) wake(ctx context.Context) (int, error) {
+	n, err := s.store.WakeHeld(ctx, batch)
+	if n > 0 {
+		s.log.Info("woke held jobs", "count", n)
+	}
+	return n, err
+}
+
 func (s *Scheduler) dispatch(ctx context.Context) (int, error) {
 	n, err := s.store.DispatchDue(ctx, batch)
 	if n > 0 {
-		s.log.Info("announced due jobs", "count", n)
+		s.log.Info("handled due jobs", "count", n)
 	}
 	return n, err
 }

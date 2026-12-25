@@ -23,6 +23,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// There is no authentication yet, so only this machine can connect by default.
 	addr := env.String("LISTEN_ADDR", "127.0.0.1:50051")
 	opsAddr := env.OpsAddr()
+	limits := env.Limits()
 	conns := env.Int("DB_MAX_CONNS", 20)
 	if err := env.Err(); err != nil {
 		return err
@@ -36,7 +37,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	jobs := store.New(pool)
+	jobs := store.New(pool).WithLimits(limits)
 	reg := ops.NewRegistry(jobs)
 	srv := api.NewServer(jobs, handlers.Types(), log, reg)
 	stopOps, err := ops.Serve(ctx, opsAddr, reg, ops.Alive)

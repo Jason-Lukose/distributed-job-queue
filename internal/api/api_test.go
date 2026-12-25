@@ -287,3 +287,27 @@ func TestRequestsAreTimed(t *testing.T) {
 		t.Errorf("%d series, want 2 (err %v)", n, err)
 	}
 }
+
+// Q-17: refusing must be clear to the client, leave other tenants alone, and
+// not break the promise about repeated submissions.
+func TestRateLimitOverTheWire(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.store.WithLimits(store.Limits{SubmitRate: 1})
+	ctx := context.Background()
+	keyed := request(func(r *pb.SubmitJobRequest) { r.IdempotencyKey = "k" })
+	first, err := f.SubmitJob(ctx, keyed)
+	wantCode(t, "first", err, codes.OK)
+	if _, err := f.pool.Exec(ctx, `UPDATE tenants SET tokens = 0, refilled_at = now() + interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.SubmitJob(ctx, request(nil))
+	wantCode(t, "over the limit", err, codes.ResourceExhausted)
+	again, err := f.SubmitJob(ctx, keyed)
+	wantCode(t, "repeat", err, codes.OK)
+	if !again.GetDeduplicated() || again.GetJob().GetId() != first.GetJob().GetId() {
+		t.Error("a repeat over the limit did not return the original job")
+	}
+	_, err = f.SubmitJob(ctx, request(func(r *pb.SubmitJobRequest) { r.TenantId = "other" }))
+	wantCode(t, "another tenant", err, codes.OK)
+}

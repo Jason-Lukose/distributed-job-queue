@@ -18,6 +18,8 @@ Option 1 misses jobs that wait on a network. Option 2 would remove workers in th
 
 If either number cannot be read, Kubernetes keeps the current number of workers. This was [tested](../results/2026-12-25-m3-kubernetes.md) for PostgreSQL, not for Kafka.
 
+**Update, 2026-12-25:** Kafka lag is now the sum over the three priority topics (ADR 13). Jobs held by a tenant's limit do not count, because more workers would not start them (ADR 14).
+
 ## Downside accepted
 Kubernetes does not know which workers are busy. When the number falls, it may remove one in the middle of a job. The job keeps its attempt but starts again.
 

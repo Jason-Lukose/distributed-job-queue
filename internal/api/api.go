@@ -131,6 +131,8 @@ func toStatus(err error) error {
 		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, store.ErrWrongState):
 		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, store.ErrTooFast):
+		return status.Error(codes.ResourceExhausted, err.Error()+"; try again in a moment")
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "request timed out")
 	case errors.Is(err, context.Canceled):

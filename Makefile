@@ -128,6 +128,10 @@ k8s-upgrade-check: ## Upgrade and drain a node under load; no job may be lost
 k8s-down: ## Delete the local cluster and its data
 	scripts/k8s.sh down
 
+.PHONY: fairness-check
+fairness-check: images ## Flood the queue as one tenant; others and low priorities must go on
+	scripts/fairness-check.sh
+
 RUNS ?= 3
 
 .PHONY: failure-check

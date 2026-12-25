@@ -38,6 +38,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	kafka := env.Kafka()
 	opsAddr := env.OpsAddr()
+	limits := env.Limits()
 	allowed := strings.Split(env.String("CALLBACK_ALLOWLIST", ""), ",")
 	if err := env.Err(); err != nil {
 		return err
@@ -52,7 +53,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer pool.Close()
-	jobs := store.New(pool)
+	jobs := store.New(pool).WithLimits(limits)
 	jobs.ReportTypes(handlers.Types()...)
 	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(jobs), ops.Alive)
 	if err != nil {

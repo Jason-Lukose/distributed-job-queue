@@ -94,10 +94,13 @@ type NewJob struct {
 type Store struct {
 	pool    *pgxpool.Pool
 	metrics metrics
+	limits  Limits
 }
 
-// New returns a Store that uses pool.
-func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool, metrics: newMetrics()} }
+// New returns a Store that uses pool and limits no tenant; see WithLimits.
+func New(pool *pgxpool.Pool) *Store {
+	return (&Store{pool: pool, metrics: newMetrics()}).WithLimits(Limits{})
+}
 
 // Ping reports whether PostgreSQL is reachable.
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
@@ -105,12 +108,17 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 const jobColumns = `id::text, tenant_id, type, payload, priority, status, attempt_count,
 	max_attempts, fencing_token, run_at, timeout_ms, created_at, updated_at, finished_at, last_error, trace_parent`
 
-func scanJob(row pgx.CollectableRow) (Job, error) {
+func scanJob(row pgx.CollectableRow) (Job, error) { return scanJobAnd(row) }
+
+// scanJobAnd reads jobColumns and then further columns into extra.
+func scanJobAnd(row pgx.CollectableRow, extra ...any) (Job, error) {
 	var j Job
 	var timeoutMS int64
-	err := row.Scan(&j.ID, &j.TenantID, &j.Type, &j.Payload, &j.Priority, &j.Status, &j.AttemptCount,
+	err := row.Scan(append([]any{
+		&j.ID, &j.TenantID, &j.Type, &j.Payload, &j.Priority, &j.Status, &j.AttemptCount,
 		&j.MaxAttempts, &j.FencingToken, &j.RunAt, &timeoutMS, &j.CreatedAt, &j.UpdatedAt,
-		&j.FinishedAt, &j.LastError, &j.TraceParent)
+		&j.FinishedAt, &j.LastError, &j.TraceParent,
+	}, extra...)...)
 	j.Timeout = time.Duration(timeoutMS) * time.Millisecond
 	return j, err
 }
@@ -163,8 +171,12 @@ func requestHash(jobType string, payload []byte) []byte {
 
 // Submit stores a job and, if it can run now, its outbox row, in one statement
 // and so one transaction. A delayed job gets its row from DispatchDue when it
-// is due. When Submit returns nil the job is committed. If the tenant
-// already used the idempotency key, it returns the original job and true.
+// is due. A job whose tenant already has held jobs joins them at once: sending
+// it to Kafka only to be refused would delay the other tenants' messages there.
+//
+// When Submit returns nil the job is committed. If the tenant
+// already used the idempotency key, it returns the original job and true, even
+// if the tenant is over its rate.
 func (s *Store) Submit(ctx context.Context, n NewJob) (Job, bool, error) {
 	hash := requestHash(n.Type, n.Payload)
 	payload := n.Payload
@@ -176,22 +188,43 @@ func (s *Store) Submit(ctx context.Context, n NewJob) (Job, bool, error) {
 		key = &n.IdempotencyKey
 	}
 
+	err := s.takeToken(ctx, n.TenantID)
+	if errors.Is(err, ErrTooFast) {
+		if key != nil {
+			job, findErr := s.original(ctx, n, hash)
+			if findErr == nil || !errors.Is(findErr, ErrNotFound) {
+				return job, findErr == nil, findErr
+			}
+		}
+		s.metrics.submitted.WithLabelValues(n.Type, "too_fast").Inc()
+	}
+	if err != nil {
+		return Job{}, false, err
+	}
+
 	// A concurrent insert of the same key makes this statement wait for the
 	// other to commit, so the SELECT below is certain to see that row.
 	job, err := s.queryJob(ctx, `
-		WITH job AS (
+		WITH new AS (
+			SELECT COALESCE($8::timestamptz, now()) AS run_at, $6::smallint AS priority,
+				COALESCE($8::timestamptz, now()) > now() AS delayed,
+				EXISTS (SELECT 1 FROM jobs WHERE tenant_id = $1 AND `+isHeld+`) AS behind
+		), job AS (
 			INSERT INTO jobs (tenant_id, type, payload, idempotency_key, request_hash,
-			                  priority, max_attempts, run_at, timeout_ms, dispatch_at, dispatch_count, trace_parent)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, now()), $9,
-			        CASE WHEN $8::timestamptz > now() THEN $8 ELSE now() + $10::interval END,
-			        CASE WHEN $8::timestamptz > now() THEN 0 ELSE 1 END, $11)
+			                  priority, max_attempts, run_at, timeout_ms, trace_parent,
+			                  dispatch_at, dispatch_count, hold_rank)
+			SELECT $1, $2, $3, $4, $5, priority, $7, run_at, $9, $11,
+			       CASE WHEN delayed THEN run_at WHEN behind THEN now() + $12::interval ELSE now() + $10::interval END,
+			       CASE WHEN delayed THEN 0 ELSE 1 END,
+			       CASE WHEN behind AND NOT delayed THEN `+holdRank+` END
+			FROM new
 			ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 			RETURNING *
 		), announcement AS (
-			INSERT INTO outbox (job_id) SELECT id FROM job WHERE run_at <= now()
+			INSERT INTO outbox (job_id) SELECT id FROM job WHERE run_at <= now() AND hold_rank IS NULL
 		)
 		SELECT `+jobColumns+` FROM job`,
-		n.TenantID, n.Type, payload, key, hash, n.Priority, n.MaxAttempts, n.RunAt, n.Timeout.Milliseconds(), resendAfter, n.TraceParent)
+		n.TenantID, n.Type, payload, key, hash, n.Priority, n.MaxAttempts, n.RunAt, n.Timeout.Milliseconds(), resendAfter, n.TraceParent, heldFor)
 	if err == nil {
 		s.metrics.submitted.WithLabelValues(job.Type, "accepted").Inc()
 		return job, false, nil
@@ -200,16 +233,26 @@ func (s *Store) Submit(ctx context.Context, n NewJob) (Job, bool, error) {
 		return Job{}, false, fmt.Errorf("insert job: %w", err)
 	}
 
-	job, err = s.queryJob(ctx, `SELECT `+jobColumns+` FROM jobs
-		WHERE tenant_id = $1 AND idempotency_key = $2 AND request_hash = $3`, n.TenantID, key, hash)
-	if errors.Is(err, pgx.ErrNoRows) {
+	job, err = s.original(ctx, n, hash)
+	if errors.Is(err, ErrNotFound) {
 		return Job{}, false, ErrIdempotencyConflict
 	}
+	return job, err == nil, err
+}
+
+// original returns the job that an earlier submission with the same key and
+// content created.
+func (s *Store) original(ctx context.Context, n NewJob, hash []byte) (Job, error) {
+	job, err := s.queryJob(ctx, `SELECT `+jobColumns+` FROM jobs
+		WHERE tenant_id = $1 AND idempotency_key = $2 AND request_hash = $3`, n.TenantID, n.IdempotencyKey, hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Job{}, ErrNotFound
+	}
 	if err != nil {
-		return Job{}, false, fmt.Errorf("read original job: %w", err)
+		return Job{}, fmt.Errorf("read original job: %w", err)
 	}
 	s.metrics.submitted.WithLabelValues(job.Type, "duplicate").Inc()
-	return job, true, nil
+	return job, nil
 }
 
 // Get returns one of the tenant's jobs.

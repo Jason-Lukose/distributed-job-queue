@@ -1,4 +1,4 @@
-# Acceptance: Milestones 1 to 3
+# Acceptance: Milestones 1 to 3, priorities, and tenant limits
 
 Each requirement and the check that proves it. `make verify` runs every Go test with the race detector. Requirements from later milestones are added when they are built.
 
@@ -26,6 +26,8 @@ Each requirement and the check that proves it. `make verify` runs every Go test 
 | Q-15 | Several schedulers, one leader, automatic takeover | `scheduler: TestOneLeader`, `TestFollowerTakesOver`, `TestSilentLeaderIsReplaced`, `TestLeaderThatCannotWorkIsReplaced`; `make failure-check` |
 | Lost message | A job nobody claimed is announced again, even if Kafka loses everything | `store: TestUnclaimedJobIsSentAgain`; `queue: TestRecoversFromRecreatedTopic`; `make failure-check` |
 | Backpressure | A full worker takes no more messages | `worker: TestFullWorkerStopsTakingMessages`, `TestClaimsOnlyWhatFitsInFreeSlots` |
+| Q-16 | Three priorities; low is never starved ([why](adr/0013-priorities.md)) | `queue: TestTurnsFollowShares`, `TestSharesHoldUnderBacklog`, `TestEmptyTopicGivesUpItsTurn`, `TestLowIsNotStarved`; `store: TestHeldLowJobIsNotStarved`, `TestStuckLowJobsDoNotBlockHigh`; `make fairness-check` |
+| Q-17 | Limits on each tenant's running jobs and submission rate ([why](adr/0014-tenant-limits.md)) | `store: TestRunningLimitHoldsUnderConcurrency`, `TestEveryEndingFreesAPlace`, `TestSubmitRate`, `TestSubmitRateIsShared`; `scheduler: TestMissedHeldJobIsFound`; `api: TestRateLimitOverTheWire`; `make fairness-check` |
 | Q-19 | `checksum` handler | `handlers: TestChecksum`; `make smoke` |
 | Q-20 | `http_callback` to an allowlisted server, with a key | `handlers: TestHTTPCallback*`; `make smoke` |
 | Q-21 | `flaky` handler with a configurable rate | `handlers: TestFlaky`; `make smoke` |
@@ -38,7 +40,3 @@ Each requirement and the check that proves it. `make verify` runs every Go test 
 | G-02 | One documented command from a clean clone | Manual: clone, `make up`, `make smoke`; also `make setup`, `make k8s-up`, `make k8s-smoke` |
 | G-03 | CI on every pull request | `.github/workflows/ci.yml`; [a badly formatted pull request fails](https://github.com/Jason-Lukose/distributed-job-queue/pull/2) |
 | G-05 | No secrets in Git | `make secrets`, also run in CI |
-
-## Partly met
-
-- **Q-02, priority:** stored and returned, but not used for ordering. Strict ordering would starve low-priority jobs; Q-16 covers this later.

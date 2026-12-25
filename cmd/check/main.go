@@ -5,6 +5,7 @@
 //	check load -n 300  every accepted job must reach a final state
 //	check slow -n 300  jobs that only take time; each must use one attempt
 //	check dead -n 1    jobs that must fail for good
+//	check fair -max-running 16  see fair.go
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -31,9 +33,10 @@ import (
 
 type checker struct {
 	pb.JobQueueServiceClient
-	tenant   string
+	run      string // starts every tenant name, so that runs stay apart
 	callback string // base URL of the test server
 	over     time.Duration
+	refused  *atomic.Int64 // submissions over a tenant's rate
 }
 
 func main() {
@@ -46,7 +49,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: check smoke | load | slow | dead [flags]")
+		return errors.New("usage: check smoke | load | slow | dead | fair [flags]")
 	}
 	flags := flag.NewFlagSet("check", flag.ExitOnError)
 	n := flags.Int("n", 300, "jobs to submit")
@@ -55,6 +58,7 @@ func run() error {
 	crash := flags.Bool("expect-crash", false, "fail unless at least one lease expired")
 	over := flags.Duration("over", 0, "spread the submissions over this time")
 	each := flags.Duration("each", 10*time.Second, "how long each slow job runs")
+	maxRunning := flags.Int("max-running", 48, "running limit of each tenant")
 	_ = flags.Parse(os.Args[2:])
 	ctx, cancel := context.WithTimeout(context.Background(), *wait)
 	defer cancel()
@@ -71,10 +75,10 @@ func run() error {
 	defer func() { _ = conn.Close() }()
 	c := checker{
 		JobQueueServiceClient: pb.NewJobQueueServiceClient(conn),
-		// A new tenant per run keeps runs apart.
-		tenant:   fmt.Sprintf("check-%d", time.Now().UnixNano()),
-		callback: env.String("CALLBACK_URL", "http://127.0.0.1:8080"),
-		over:     *over,
+		run:                   fmt.Sprintf("check-%d", time.Now().UnixNano()),
+		callback:              env.String("CALLBACK_URL", "http://127.0.0.1:8080"),
+		over:                  *over,
+		refused:               &atomic.Int64{},
 	}
 	switch os.Args[1] {
 	case "smoke":
@@ -85,6 +89,8 @@ func run() error {
 		return c.same(ctx, *n, fmt.Sprintf(`{"duration_ms":%d}`, each.Milliseconds()), pb.JobStatus_JOB_STATUS_SUCCEEDED)
 	case "dead":
 		return c.same(ctx, *n, `{"fail_rate":1,"permanent":true}`, pb.JobStatus_JOB_STATUS_DEAD)
+	case "fair":
+		return c.fair(ctx, *maxRunning)
 	}
 	return fmt.Errorf("unknown check %q", os.Args[1])
 }
@@ -95,7 +101,7 @@ func (c checker) smoke(ctx context.Context) error {
 		{"flaky", `{"seed":1,"fail_rate":0}`},
 		{"http_callback", fmt.Sprintf(`{"url":"%s/callback?fail_first=1","body":"{}"}`, c.callback)},
 	} {
-		id, err := c.submit(ctx, j.kind, j.payload, "smoke-"+j.kind)
+		id, err := c.submit(ctx, job{tenant: c.run, kind: j.kind, payload: j.payload, key: "smoke-" + j.kind})
 		if err != nil {
 			return fmt.Errorf("submit %s: %w", j.kind, err)
 		}
@@ -111,11 +117,22 @@ func (c checker) smoke(ctx context.Context) error {
 	return nil
 }
 
+// tenants is how many tenants share the load, so that no limit slows it down.
+const tenants = 8
+
+// spread gives job i a tenant and a priority, each evenly.
+func (c checker) spread(i int, kind, payload string) job {
+	return job{
+		tenant: fmt.Sprintf("%s-%d", c.run, i%tenants), kind: kind, payload: payload,
+		key: fmt.Sprintf("load-%d", i), priority: pb.JobPriority(i/3%3 + 1), //nolint:gosec // 1 to 3
+	}
+}
+
 // same submits identical jobs. Each must end in the wanted state after one
 // attempt: a clean shutdown gives the attempt back, so a second one means that
 // a worker was killed or lost its lease.
 func (c checker) same(ctx context.Context, n int, payload string, want pb.JobStatus) error {
-	ids, err := c.submitMany(ctx, n, func(int) (string, string) { return "flaky", payload })
+	ids, err := c.submitMany(ctx, n, func(i int) job { return c.spread(i, "flaky", payload) })
 	if err != nil {
 		return err
 	}
@@ -150,7 +167,7 @@ func (c checker) load(ctx context.Context, n int, expectCrash, graceful bool) er
 	fmt.Println("accepted:             ", len(ids))
 
 	var missing, unfinished, wronglyDead, expired int
-	var callbacks []string // jobs reported as delivered
+	var callbacks []string // IDs of jobs reported as delivered
 	final := map[pb.JobStatus]int{}
 	for _, id := range ids {
 		got, err := c.finish(ctx, id)
@@ -164,7 +181,7 @@ func (c checker) load(ctx context.Context, n int, expectCrash, graceful bool) er
 		}
 		final[got.Job.Status]++
 		if got.Job.Type == "http_callback" && got.Job.Status == pb.JobStatus_JOB_STATUS_SUCCEEDED {
-			callbacks = append(callbacks, id)
+			callbacks = append(callbacks, id.id)
 		}
 		// Only flaky jobs can fail here, and only by using every attempt. Any
 		// other dead job is one that a crash should not have killed.
@@ -213,21 +230,22 @@ func (c checker) load(ctx context.Context, n int, expectCrash, graceful bool) er
 	return nil
 }
 
-func (c checker) mix(i int) (kind, payload string) {
+func (c checker) mix(i int) job {
 	switch i % 3 {
 	case 1:
-		return "checksum", fmt.Sprintf(`{"seed":%d,"size_bytes":33554432}`, i)
+		return c.spread(i, "checksum", fmt.Sprintf(`{"seed":%d,"size_bytes":33554432}`, i))
 	case 2:
-		return "http_callback", fmt.Sprintf(`{"url":"%s/callback","body":"{}"}`, c.callback)
+		return c.spread(i, "http_callback", fmt.Sprintf(`{"url":"%s/callback","body":"{}"}`, c.callback))
 	}
-	return "flaky", fmt.Sprintf(`{"seed":%d,"fail_rate":0.2,"duration_ms":1000}`, i)
+	return c.spread(i, "flaky", fmt.Sprintf(`{"seed":%d,"fail_rate":0.2,"duration_ms":1000}`, i))
 }
 
-func (c checker) submitMany(ctx context.Context, n int, job func(i int) (kind, payload string)) ([]string, error) {
+// submitMany submits next(0) to next(n-1) and returns those that were accepted.
+func (c checker) submitMany(ctx context.Context, n int, next func(i int) job) ([]ref, error) {
 	var (
 		mu    sync.Mutex
 		wg    sync.WaitGroup
-		ids   []string
+		ids   []ref
 		first error
 	)
 	limit := make(chan struct{}, 16)
@@ -236,8 +254,7 @@ func (c checker) submitMany(ctx context.Context, n int, job func(i int) (kind, p
 		limit <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-limit }()
-			kind, payload := job(i)
-			id, err := c.submit(ctx, kind, payload, fmt.Sprintf("load-%d", i))
+			id, err := c.submit(ctx, next(i))
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -251,20 +268,41 @@ func (c checker) submitMany(ctx context.Context, n int, job func(i int) (kind, p
 	return ids, first
 }
 
-func (c checker) submit(ctx context.Context, kind, payload, key string) (string, error) {
-	r, err := c.SubmitJob(ctx, &pb.SubmitJobRequest{
-		TenantId: c.tenant, Type: kind, Payload: []byte(payload), IdempotencyKey: key,
-		Timeout: durationpb.New(5 * time.Minute), // slow jobs outlast the default
-	})
-	return r.GetJob().GetId(), err
+// job is a submission, and ref names an accepted one.
+type (
+	job struct {
+		tenant, kind, payload, key string
+		priority                   pb.JobPriority
+	}
+	ref struct{ tenant, id string }
+)
+
+// submit waits and tries again when the tenant is over its rate, as a client
+// should.
+func (c checker) submit(ctx context.Context, j job) (ref, error) {
+	for {
+		r, err := c.SubmitJob(ctx, &pb.SubmitJobRequest{
+			TenantId: j.tenant, Type: j.kind, Payload: []byte(j.payload), IdempotencyKey: j.key, Priority: j.priority,
+			Timeout: durationpb.New(5 * time.Minute), // slow jobs outlast the default
+		})
+		if status.Code(err) != codes.ResourceExhausted {
+			return ref{j.tenant, r.GetJob().GetId()}, err
+		}
+		c.refused.Add(1)
+		select {
+		case <-ctx.Done():
+			return ref{}, err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // finish waits for a job to reach a final state.
-func (c checker) finish(ctx context.Context, id string) (*pb.GetJobResponse, error) {
+func (c checker) finish(ctx context.Context, id ref) (*pb.GetJobResponse, error) {
 	for {
-		got, err := c.GetJob(ctx, &pb.GetJobRequest{TenantId: c.tenant, JobId: id})
+		got, err := c.GetJob(ctx, &pb.GetJobRequest{TenantId: id.tenant, JobId: id.id})
 		if err != nil {
-			return nil, fmt.Errorf("get job %s: %w", id, err)
+			return nil, fmt.Errorf("get job %s: %w", id.id, err)
 		}
 		switch got.Job.Status {
 		case pb.JobStatus_JOB_STATUS_SUCCEEDED, pb.JobStatus_JOB_STATUS_DEAD, pb.JobStatus_JOB_STATUS_CANCELLED:
@@ -272,7 +310,7 @@ func (c checker) finish(ctx context.Context, id string) (*pb.GetJobResponse, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("job %s is still %s", id, got.Job.Status)
+			return nil, fmt.Errorf("job %s is still %s", id.id, got.Job.Status)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

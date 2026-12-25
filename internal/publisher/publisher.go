@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/ops"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/tracing"
 )
@@ -22,7 +23,7 @@ const (
 
 // Sender delivers announcements. It returns nil only if all were stored.
 type Sender interface {
-	Send(ctx context.Context, jobIDs []string) error
+	Send(ctx context.Context, messages []queue.Message) error
 }
 
 // Publisher runs until told to stop. Any number can run at once.
@@ -73,12 +74,12 @@ func (p *Publisher) publish(ctx context.Context) (int, error) {
 // send adds a span to each job's trace once Kafka has the message. Failed tries
 // add none, or an outage would add hundreds to the same few traces.
 func (p *Publisher) send(ctx context.Context, batch []store.Announcement) error {
-	ids := make([]string, len(batch))
+	messages := make([]queue.Message, len(batch))
 	for i, a := range batch {
-		ids[i] = a.JobID
+		messages[i] = queue.Message{JobID: a.JobID, Priority: a.Priority}
 	}
 	started := time.Now()
-	if err := p.sender.Send(ctx, ids); err != nil {
+	if err := p.sender.Send(ctx, messages); err != nil {
 		return err
 	}
 	for _, a := range batch {

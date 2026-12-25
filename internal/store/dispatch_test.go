@@ -208,7 +208,7 @@ func TestPublishOutboxKeepsRowsUntilSent(t *testing.T) {
 	wantErr(t, err, boom)
 	var got []Announcement
 	n, err := s.PublishOutbox(ctx, 10, func(_ context.Context, batch []Announcement) error { got = batch; return nil })
-	if err != nil || n != 1 || !slices.Equal(got, []Announcement{{JobID: id}}) {
+	if err != nil || n != 1 || !slices.Equal(got, []Announcement{{JobID: id, Priority: 2}}) {
 		t.Fatalf("n=%d sent=%v err=%v", n, got, err)
 	}
 	if left := outbox(t, s); len(left) != 0 {

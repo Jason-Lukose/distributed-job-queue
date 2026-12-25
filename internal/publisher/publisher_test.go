@@ -79,10 +79,12 @@ type recorder struct {
 	fails int
 }
 
-func (r *recorder) Send(_ context.Context, ids []string) error {
+func (r *recorder) Send(_ context.Context, messages []queue.Message) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.sent = append(r.sent, ids...)
+	for _, m := range messages {
+		r.sent = append(r.sent, m.JobID)
+	}
 	if r.fails > 0 {
 		r.fails--
 		return errors.New("connection lost after sending")
@@ -104,7 +106,7 @@ func TestCrashAfterSendResends(t *testing.T) {
 	id := submit(t, s, 1)[0]
 	r := &recorder{}
 	_, err := s.PublishOutbox(context.Background(), 10, func(ctx context.Context, batch []store.Announcement) error {
-		if err := r.Send(ctx, []string{batch[0].JobID}); err != nil {
+		if err := r.Send(ctx, []queue.Message{{JobID: batch[0].JobID}}); err != nil {
 			return err
 		}
 		testdb.Cut(t, pool)()
@@ -197,7 +199,7 @@ func TestKafkaDownKeepsRows(t *testing.T) {
 
 type stuck struct{ release chan struct{} }
 
-func (s stuck) Send(context.Context, []string) error { <-s.release; return nil }
+func (s stuck) Send(context.Context, []queue.Message) error { <-s.release; return nil }
 
 func TestHealth(t *testing.T) {
 	t.Parallel()

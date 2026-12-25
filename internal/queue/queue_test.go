@@ -24,14 +24,27 @@ func testContext(t *testing.T) context.Context {
 
 func jobID(n int) string { return fmt.Sprintf("0190a000-0000-7000-8000-%012d", n) }
 
+func messages(priority int16, ids ...string) []queue.Message {
+	out := make([]queue.Message, len(ids))
+	for i, id := range ids {
+		out[i] = queue.Message{JobID: id, Priority: priority}
+	}
+	return out
+}
+
 func send(t *testing.T, cfg queue.Config, ids ...string) {
+	t.Helper()
+	sendWith(t, cfg, queue.Normal, ids...)
+}
+
+func sendWith(t *testing.T, cfg queue.Config, priority int16, ids ...string) {
 	t.Helper()
 	p, err := queue.NewProducer(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	if err := p.Send(testContext(t), ids); err != nil {
+	if err := p.Send(testContext(t), messages(priority, ids...)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -50,7 +63,7 @@ func TestTopicSetup(t *testing.T) {
 	t.Parallel()
 	ctx, cfg := testContext(t), testkafka.New(t)
 	for range 2 { // safe to repeat
-		if err := queue.EnsureTopic(ctx, cfg); err != nil {
+		if err := queue.EnsureTopics(ctx, cfg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -64,7 +77,7 @@ func TestTopicSetup(t *testing.T) {
 	if _, err := kadm.NewClient(client).CreateTopic(ctx, 3, 1, nil, other.Topic); err != nil {
 		t.Fatal(err)
 	}
-	if err := queue.EnsureTopic(ctx, other); err == nil {
+	if err := queue.EnsureTopics(ctx, other); err == nil {
 		t.Error("accepted a topic with 3 partitions")
 	}
 }
@@ -162,7 +175,7 @@ func TestRecoversFromRecreatedTopic(t *testing.T) {
 		}
 		t.Fatalf("never received %s", want)
 	}
-	if err := p.Send(ctx, []string{jobID(1)}); err != nil {
+	if err := p.Send(ctx, messages(queue.Normal, jobID(1))); err != nil {
 		t.Fatal(err)
 	}
 	receive(jobID(1))
@@ -176,7 +189,7 @@ func TestRecoversFromRecreatedTopic(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Send itself recreates the topic, though its first tries fail.
-	for err = p.Send(ctx, []string{jobID(2)}); err != nil && ctx.Err() == nil; err = p.Send(ctx, []string{jobID(2)}) {
+	for err = p.Send(ctx, messages(queue.Normal, jobID(2))); err != nil && ctx.Err() == nil; err = p.Send(ctx, messages(queue.Normal, jobID(2))) {
 		t.Log(err)
 	}
 	receive(jobID(2))
@@ -244,10 +257,12 @@ func committed(t *testing.T, cfg queue.Config) (n int64) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	offsets, err := kadm.NewClient(client).FetchOffsets(testContext(t), cfg.Group)
-	if err != nil {
-		t.Fatal(err)
+	for _, group := range []string{cfg.Group + ".high", cfg.Group, cfg.Group + ".low"} {
+		offsets, err := kadm.NewClient(client).FetchOffsets(testContext(t), group)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offsets.Each(func(o kadm.OffsetResponse) { n += max(o.At, 0) })
 	}
-	offsets.Each(func(o kadm.OffsetResponse) { n += max(o.At, 0) })
 	return n
 }
