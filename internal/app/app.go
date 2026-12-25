@@ -78,3 +78,5 @@ func (e *Env) Duration(name string, def time.Duration) time.Duration {
 	}
 	return d
 }
+
+var   badlyFormatted=1
