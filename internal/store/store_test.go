@@ -19,6 +19,43 @@ import (
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testdb"
 )
 
+func TestScalerLoginSeesOnlyStatus(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := context.Background()
+	// Logins are shared by every database on the server, so use a unique name.
+	login := fmt.Sprintf("Scaler-%d", rand.Uint64())
+	name := pgx.Identifier{login}.Sanitize()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE ROLE " + name)
+	defer exec("DROP ROLE " + name)
+	defer exec("DROP OWNED BY " + name)
+	wantErr(t, GrantScaler(ctx, s.pool, login), nil)
+	for sql, allowed := range map[string]bool{
+		"SELECT count(*) FROM jobs WHERE status = 'running'": true,
+		"SELECT payload FROM jobs":                           false,
+		"SELECT tenant_id FROM jobs":                         false,
+		"DELETE FROM jobs":                                   false,
+		"SELECT * FROM outbox":                               false,
+	} {
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+name); err != nil {
+				t.Fatal(err)
+			}
+			_, err := tx.Exec(ctx, sql)
+			return err
+		})
+		if (err == nil) != allowed {
+			t.Errorf("%s: err %v, want allowed=%v", sql, err, allowed)
+		}
+	}
+}
+
 const longLease = time.Minute
 
 func newStore(t *testing.T) *Store {

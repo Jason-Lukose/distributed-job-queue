@@ -1,0 +1,61 @@
+# One PostgreSQL for local use only. The password comes from a Secret that
+# scripts/k8s.sh generates.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector: {app.kubernetes.io/name: postgres}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: postgres}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: postgres}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, effect: NoSchedule}]
+      containers:
+        - name: postgres
+          image: postgres:18.7-alpine
+          imagePullPolicy: IfNotPresent
+          # Twelve workers with 8 slots can open more than the default of 100.
+          args: [-c, max_connections=200]
+          env:
+            - {name: POSTGRES_USER, value: jobqueue}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: jobqueue-db, key: password}}
+          ports: [{containerPort: 5432}]
+          # Over TCP: during first-time setup only the local socket answers.
+          startupProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, jobqueue]}
+            periodSeconds: 1
+            failureThreshold: 90
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, jobqueue]}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, jobqueue]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 768Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 2Gi}}

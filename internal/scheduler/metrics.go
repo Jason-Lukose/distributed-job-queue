@@ -11,6 +11,8 @@ var (
 		"Unfinished jobs: waiting (due), delayed (not due yet), or running. Reported by the lead scheduler.", []string{"state"}, nil)
 	oldestWaiting = prometheus.NewDesc("jobqueue_oldest_waiting_seconds",
 		"How long the first job in line has been due. Reported by the lead scheduler.", nil, nil)
+	recentlyDead = prometheus.NewDesc("jobqueue_recently_dead_jobs",
+		"Jobs that died in the last ten minutes and were not replayed. Reported by the lead scheduler.", []string{"type"}, nil)
 	outboxRows = prometheus.NewDesc("jobqueue_outbox_rows",
 		"Announcements not yet sent to Kafka. Reported by the lead scheduler.", nil, nil)
 )
@@ -36,6 +38,7 @@ func (s *Scheduler) measure(ctx context.Context) {
 func (s *Scheduler) Describe(ch chan<- *prometheus.Desc) {
 	ch <- queueJobs
 	ch <- oldestWaiting
+	ch <- recentlyDead
 	ch <- outboxRows
 }
 
@@ -53,5 +56,8 @@ func (s *Scheduler) Collect(ch chan<- prometheus.Metric) {
 	gauge(queueJobs, float64(q.Delayed), "delayed")
 	gauge(queueJobs, float64(q.Running), "running")
 	gauge(oldestWaiting, q.OldestWaiting.Seconds())
+	for jobType, n := range q.RecentlyDead {
+		gauge(recentlyDead, float64(n), jobType)
+	}
 	gauge(outboxRows, float64(q.Outbox))
 }

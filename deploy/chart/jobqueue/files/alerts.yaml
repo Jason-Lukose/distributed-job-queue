@@ -1,0 +1,30 @@
+# Alerts for the job queue. Tested by deploy/monitoring/alerts_test.yaml.
+groups:
+  - name: jobqueue
+    rules:
+      - alert: JobsWaitingTooLong
+        expr: max(jobqueue_oldest_waiting_seconds) > 120
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: The oldest waiting job has been due for {{ $value | humanizeDuration }}.
+          description: Check that workers are running, that Kafka is up, and that the outbox is draining.
+
+      - alert: JobsDying
+        # Not the workers' own counter: a worker that is removed soon after its
+        # job died takes the counter with it.
+        expr: max by (type) (jobqueue_recently_dead_jobs) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.type }} jobs have run out of attempts or failed permanently."
+          description: List dead jobs, read their error history, fix the cause, then replay them with RetryJob. This clears after ten minutes; the jobs stay dead.
+
+      # Only the lead scheduler reports the queue. With no leader, nothing is
+      # requeued or retried, and the first alert would stay silent.
+      - alert: QueueNotMeasured
+        expr: absent(jobqueue_oldest_waiting_seconds)
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: No scheduler is reporting the queue.
+          description: Check that a scheduler is running and leading, and that it can reach PostgreSQL.

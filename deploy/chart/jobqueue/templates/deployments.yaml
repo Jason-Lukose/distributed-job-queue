@@ -1,0 +1,112 @@
+{{- range $name := list "api" "publisher" "scheduler" "worker" }}
+{{- $svc := index $.Values $name }}
+{{- $ctx := dict "root" $ "name" $name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "jobqueue.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+spec:
+  {{- if not (and (eq $name "worker") $svc.autoscaling.enabled) }}
+  replicas: {{ $svc.replicas }}
+  {{- end }}
+  {{- if eq $name "api" }}
+  # A new API pod must be ready before an old one goes.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "jobqueue.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "jobqueue.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "jobqueue.podDefaults" $ | nindent 6 }}
+      terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds }}
+      # Soft, so a drained or small cluster can still run every replica.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          # Spread each rollout's pods by themselves, ignoring the old ones.
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              {{- include "jobqueue.selector" $ctx | nindent 14 }}
+      containers:
+        - name: {{ $name }}
+          {{- include "jobqueue.image" $ctx | nindent 10 }}
+          {{- include "jobqueue.containerSecurity" $ | nindent 10 }}
+          env:
+            {{- include "jobqueue.dbEnv" $ | nindent 12 }}
+            {{- if has $name (list "publisher" "worker") }}
+            {{- include "jobqueue.kafkaEnv" $ | nindent 12 }}
+            {{- end }}
+            - {name: OPS_ADDR, value: ":{{ $.Values.metrics.port }}"}
+            {{- if eq $name "api" }}
+            - {name: LISTEN_ADDR, value: ":{{ $svc.port }}"}
+            {{- end }}
+            {{- if eq $name "worker" }}
+            - {name: WORKER_CONCURRENCY, value: {{ $svc.concurrency | quote }}}
+            - {name: CALLBACK_ALLOWLIST, value: {{ $svc.callbackAllowlist | quote }}}
+            {{- end }}
+            {{- with $.Values.otel.endpoint }}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ . | quote }}}
+            {{- end }}
+            {{- range $key, $value := $svc.env }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+          ports:
+            - {name: metrics, containerPort: {{ $.Values.metrics.port }}}
+            {{- if eq $name "api" }}
+            - {name: grpc, containerPort: {{ $svc.port }}}
+            {{- end }}
+          {{- if eq $name "api" }}
+          {{- if $.Values.probes.grpc }}
+          # Liveness ignores PostgreSQL, because restarting cannot fix an
+          # outage. Readiness checks it, so calls are not sent to a pod that
+          # would only fail them.
+          livenessProbe:
+            grpc: {port: {{ $svc.port }}}
+            periodSeconds: 10
+          readinessProbe:
+            grpc: {port: {{ $svc.port }}, service: jobqueue.v1.JobQueueService}
+            periodSeconds: 5
+          {{- end }}
+          lifecycle:
+            preStop:
+              sleep: {seconds: {{ $svc.preStopSeconds }}}
+          {{- else if $.Values.probes.http }}
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          # Nothing routes to these pods; this makes a rollout wait until a
+          # new pod answers before it counts.
+          readinessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          {{- end }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "jobqueue.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  # A pod that is already broken must not block a node drain.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- include "jobqueue.selector" $ctx | nindent 6 }}
+{{- end }}

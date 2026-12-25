@@ -1,0 +1,12 @@
+# One control plane and two workers. The local PostgreSQL, Kafka, and test
+# server stay on the control plane, so a worker can be drained without them.
+# Kubernetes 1.36 because KEDA 2.21 is not tested on anything newer.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    image: &node kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+  - role: worker
+    image: *node
+  - role: worker
+    image: *node

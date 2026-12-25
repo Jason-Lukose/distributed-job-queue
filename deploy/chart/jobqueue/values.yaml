@@ -1,0 +1,108 @@
+# PostgreSQL and Kafka are not part of this chart; point it at existing ones.
+database:
+  host: postgres
+  port: 5432
+  user: jobqueue
+  name: jobqueue
+  sslmode: require
+  # A Secret you create first. The chart never contains a password, and the
+  # migration hook runs before anything the chart itself could create.
+  existingSecret: jobqueue-db
+  passwordKey: password
+
+kafka:
+  brokers: kafka:9092
+  topic: jobs.ready
+  group: workers
+  replication: 1
+
+image:
+  # Put a registry path with a trailing slash here, such as ghcr.io/me/
+  prefix: ""
+  tag: local
+  # Per-service tags that override `tag`, so only changed services restart.
+  tags: {}
+  pullPolicy: IfNotPresent
+
+otel:
+  # For example http://jaeger:4317. Tracing is off when empty.
+  endpoint: ""
+
+probes:
+  # gRPC probes on the API.
+  grpc: true
+  # /healthz on the metrics port for publisher, scheduler, and worker.
+  http: true
+
+metrics:
+  port: 9090
+  monitor:
+    # Creates a PodMonitor. Needs the Prometheus Operator's CRDs.
+    enabled: false
+    # Labels your Prometheus selects monitors by, such as release: monitoring
+    labels: {}
+    interval: 15s
+  # The three alerts, as a PrometheusRule with the monitor's labels.
+  alerts: {enabled: false}
+  # The dashboard, as a ConfigMap that Grafana's sidecar loads.
+  dashboard: {enabled: false}
+
+# For every service, `env` adds extra variables, for example WORKER_LEASE: 10s.
+api:
+  replicas: 2
+  port: 50051
+  # Time for DNS to drop the pod before it stops accepting calls.
+  preStopSeconds: 5
+  # preStop, then up to 15 s of draining in the code, plus a margin.
+  terminationGracePeriodSeconds: 30
+  env: {}
+  resources:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+publisher:
+  replicas: 2
+  terminationGracePeriodSeconds: 35
+  env: {}
+  resources:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+scheduler:
+  replicas: 2
+  terminationGracePeriodSeconds: 30
+  env: {}
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+worker:
+  replicas: 2
+  autoscaling:
+    # Needs KEDA, which then owns the number of workers instead of `replicas`.
+    enabled: false
+    minReplicas: 2
+    # Kafka gives each partition to one worker, and the topic has 12.
+    maxReplicas: 12
+    scaleDownDelaySeconds: 120
+    # KEDA counts running jobs with its own login. Create the login and its
+    # Secret first; the migration then lets it read jobs.status and nothing else.
+    database:
+      user: jobqueue_scaler
+      existingSecret: jobqueue-scaler
+      passwordKey: password
+  concurrency: 8
+  # host:port pairs that http_callback jobs may call. Empty allows none.
+  callbackAllowlist: ""
+  # Longer than the worker's shutdown grace (20 s) and stop grace (5 s).
+  terminationGracePeriodSeconds: 60
+  env: {}
+  resources:
+    requests: {cpu: 100m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+migrate:
+  env: {}
+  resources:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {memory: 128Mi}

@@ -1,0 +1,17 @@
+{{- $ctx := dict "root" $ "name" "api" }}
+# Headless on purpose. gRPC sends every call down one long-lived connection, so
+# behind a virtual IP one client would use one pod. Here DNS returns every ready
+# pod and a client spreads calls itself: dial dns:///<name>:<port> with the
+# round_robin policy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "jobqueue.fullname" . }}-api
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "jobqueue.selector" $ctx | nindent 4 }}
+  ports:
+    - {name: grpc, port: {{ .Values.api.port }}, targetPort: grpc, appProtocol: kubernetes.io/h2c}

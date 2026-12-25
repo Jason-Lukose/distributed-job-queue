@@ -42,6 +42,10 @@ func numbers(t *testing.T, c prometheus.Collector) map[string]float64 {
 func TestEveryRequiredMetricIsExported(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
+	s.ReportTypes("checksum")
+	if n, ok := numbers(t, s)["jobqueue_jobs_dead_total"]; !ok || n != 0 {
+		t.Error("no zero for dead jobs before the first one")
+	}
 	ctx := context.Background()
 
 	ok := newJob(func(j *NewJob) { j.IdempotencyKey = "k" })
@@ -64,6 +68,12 @@ func TestEveryRequiredMetricIsExported(t *testing.T) {
 	_, dead, err := s.Reap(ctx, 10)
 	if err != nil || dead != 1 {
 		t.Fatalf("dead=%d err=%v", dead, err)
+	}
+
+	// The database still knows about the dead job when the worker is gone.
+	q, err := New(s.pool).QueueStats(ctx)
+	if err != nil || len(q.RecentlyDead) != 1 || q.RecentlyDead["checksum"] != 1 {
+		t.Errorf("recently dead = %v, want one checksum job (err %v)", q.RecentlyDead, err)
 	}
 
 	got := numbers(t, s)

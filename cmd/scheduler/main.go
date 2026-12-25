@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/app"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/ops"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/scheduler"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
@@ -35,6 +36,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	defer pool.Close()
 	log.Info("started")
 	jobs := store.New(pool)
+	jobs.ReportTypes(handlers.Types()...)
 	s := scheduler.New(cfg, pool, jobs, log)
 	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(jobs, s), s.Health)
 	if err != nil {

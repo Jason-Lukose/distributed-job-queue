@@ -1,0 +1,9 @@
+Job queue installed in namespace {{ .Release.Namespace }}.
+
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "jobqueue.fullname" . }}-api {{ .Values.api.port }}
+
+The API has no authentication or TLS yet. Do not expose it outside the cluster.
+
+Undo the last upgrade: helm -n {{ .Release.Namespace }} rollback {{ .Release.Name }}
+(database migrations are not reversed).

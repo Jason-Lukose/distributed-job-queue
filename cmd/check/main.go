@@ -3,6 +3,8 @@
 //
 //	check smoke        one job of each type must succeed
 //	check load -n 300  every accepted job must reach a final state
+//	check slow -n 300  jobs that only take time; each must use one attempt
+//	check dead -n 1    jobs that must fail for good
 package main
 
 import (
@@ -30,6 +32,7 @@ type checker struct {
 	pb.JobQueueServiceClient
 	tenant   string
 	callback string // base URL of the test server
+	over     time.Duration
 }
 
 func main() {
@@ -42,12 +45,14 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: check smoke | check load [-n jobs] [-wait duration] [-expect-crash]")
+		return errors.New("usage: check smoke | load | slow | dead [flags]")
 	}
 	flags := flag.NewFlagSet("check", flag.ExitOnError)
 	n := flags.Int("n", 300, "jobs to submit")
 	wait := flags.Duration("wait", 90*time.Second, "how long to wait for jobs to finish")
 	crash := flags.Bool("expect-crash", false, "fail unless at least one lease expired")
+	over := flags.Duration("over", 0, "spread the submissions over this time")
+	each := flags.Duration("each", 10*time.Second, "how long each slow job runs")
 	_ = flags.Parse(os.Args[2:])
 	ctx, cancel := context.WithTimeout(context.Background(), *wait)
 	defer cancel()
@@ -55,6 +60,8 @@ func run() error {
 	var env app.Env
 	conn, err := grpc.NewClient(env.String("API_ADDR", "127.0.0.1:50051"),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		// Use every API replica that DNS returns, not just the first.
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
 	if err != nil {
 		return err
@@ -65,12 +72,17 @@ func run() error {
 		// A new tenant per run keeps runs apart.
 		tenant:   fmt.Sprintf("check-%d", time.Now().UnixNano()),
 		callback: env.String("CALLBACK_URL", "http://127.0.0.1:8080"),
+		over:     *over,
 	}
 	switch os.Args[1] {
 	case "smoke":
 		return c.smoke(ctx)
 	case "load":
 		return c.load(ctx, *n, *crash)
+	case "slow":
+		return c.same(ctx, *n, fmt.Sprintf(`{"duration_ms":%d}`, each.Milliseconds()), pb.JobStatus_JOB_STATUS_SUCCEEDED)
+	case "dead":
+		return c.same(ctx, *n, `{"fail_rate":1,"permanent":true}`, pb.JobStatus_JOB_STATUS_DEAD)
 	}
 	return fmt.Errorf("unknown check %q", os.Args[1])
 }
@@ -97,9 +109,39 @@ func (c checker) smoke(ctx context.Context) error {
 	return nil
 }
 
+// same submits identical jobs. Each must end in the wanted state after one
+// attempt: a clean shutdown gives the attempt back, so a second one means that
+// a worker was killed or lost its lease.
+func (c checker) same(ctx context.Context, n int, payload string, want pb.JobStatus) error {
+	ids, err := c.submitMany(ctx, n, func(int) (string, string) { return "flaky", payload })
+	if err != nil {
+		return err
+	}
+	var wrong, wasted, released int
+	for _, id := range ids {
+		got, err := c.finish(ctx, id)
+		if err != nil {
+			return err
+		}
+		if got.Job.Status != want {
+			wrong++
+		}
+		if got.Job.AttemptCount != 1 {
+			wasted++
+		}
+		released += len(got.Attempts) - 1
+	}
+	fmt.Printf("%d jobs: %d in the wrong state, %d used more than one attempt, %d handed back by a stopping worker\n",
+		len(ids), wrong, wasted, released)
+	if wrong+wasted > 0 {
+		return errors.New("jobs ended wrongly or wasted attempts")
+	}
+	return nil
+}
+
 // load submits a mix of jobs and accounts for every one that was accepted.
 func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
-	ids, err := c.submitMany(ctx, n)
+	ids, err := c.submitMany(ctx, n, c.mix)
 	if err != nil {
 		return err
 	}
@@ -167,7 +209,17 @@ func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
 	return nil
 }
 
-func (c checker) submitMany(ctx context.Context, n int) ([]string, error) {
+func (c checker) mix(i int) (kind, payload string) {
+	switch i % 3 {
+	case 1:
+		return "checksum", fmt.Sprintf(`{"seed":%d,"size_bytes":33554432}`, i)
+	case 2:
+		return "http_callback", fmt.Sprintf(`{"url":"%s/callback","body":"{}"}`, c.callback)
+	}
+	return "flaky", fmt.Sprintf(`{"seed":%d,"fail_rate":0.2,"duration_ms":1000}`, i)
+}
+
+func (c checker) submitMany(ctx context.Context, n int, job func(i int) (kind, payload string)) ([]string, error) {
 	var (
 		mu    sync.Mutex
 		wg    sync.WaitGroup
@@ -176,16 +228,11 @@ func (c checker) submitMany(ctx context.Context, n int) ([]string, error) {
 	)
 	limit := make(chan struct{}, 16)
 	for i := range n {
+		time.Sleep(c.over / time.Duration(n))
 		limit <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-limit }()
-			kind, payload := "flaky", fmt.Sprintf(`{"seed":%d,"fail_rate":0.2,"duration_ms":1000}`, i)
-			switch i % 3 {
-			case 1:
-				kind, payload = "checksum", fmt.Sprintf(`{"seed":%d,"size_bytes":33554432}`, i)
-			case 2:
-				kind, payload = "http_callback", fmt.Sprintf(`{"url":"%s/callback","body":"{}"}`, c.callback)
-			}
+			kind, payload := job(i)
 			id, err := c.submit(ctx, kind, payload, fmt.Sprintf("load-%d", i))
 			mu.Lock()
 			defer mu.Unlock()

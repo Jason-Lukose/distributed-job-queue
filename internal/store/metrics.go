@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -48,6 +49,16 @@ func (m metrics) all() []prometheus.Collector {
 	return []prometheus.Collector{m.submitted, m.attempts, m.retried, m.dead, m.stale, m.wait, m.run}
 }
 
+// ReportTypes exports zeros for job types that have not been seen yet.
+// Prometheus cannot see a counter rise if it first appears at 1, so without
+// this the dashboard would miss the first one.
+func (s *Store) ReportTypes(types ...string) {
+	for _, t := range types {
+		s.metrics.dead.WithLabelValues(t)
+		s.metrics.retried.WithLabelValues(t)
+	}
+}
+
 // Describe implements prometheus.Collector.
 func (s *Store) Describe(ch chan<- *prometheus.Desc) {
 	for _, c := range s.metrics.all() {
@@ -81,6 +92,9 @@ type QueueStats struct {
 	Outbox  int64 // announcements not yet sent to Kafka
 	// OldestWaiting is how long the first job in line has been due.
 	OldestWaiting time.Duration
+	// RecentlyDead counts, by type, the jobs that died in the last ten minutes
+	// and have not been replayed.
+	RecentlyDead map[string]int64
 }
 
 // QueueStats measures the queue.
@@ -98,6 +112,20 @@ func (s *Store) QueueStats(ctx context.Context) (QueueStats, error) {
 		Scan(&q.Waiting, &q.Delayed, &oldest, &q.Running, &q.Outbox)
 	if err != nil {
 		return QueueStats{}, fmt.Errorf("measure queue: %w", err)
+	}
+	// Read from the table, not a counter in the worker: a worker removed soon
+	// after its job died takes the counter with it, and nobody would be told.
+	rows, err := s.pool.Query(ctx, `
+		SELECT type, count(*) FROM jobs
+		WHERE status = 'dead' AND finished_at > now() - interval '10 minutes' GROUP BY type`)
+	if err != nil {
+		return QueueStats{}, fmt.Errorf("count dead jobs: %w", err)
+	}
+	q.RecentlyDead = map[string]int64{}
+	var jobType string
+	var n int64
+	if _, err := pgx.ForEachRow(rows, []any{&jobType, &n}, func() error { q.RecentlyDead[jobType] = n; return nil }); err != nil {
+		return QueueStats{}, fmt.Errorf("count dead jobs: %w", err)
 	}
 	q.OldestWaiting = time.Duration(oldest * float64(time.Second))
 	return q, nil

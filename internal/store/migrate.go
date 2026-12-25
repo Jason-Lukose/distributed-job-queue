@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -20,6 +21,15 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	defer closeDB()
 	if _, err := p.Up(ctx); err != nil {
 		return fmt.Errorf("migrate up: %w", err)
+	}
+	return nil
+}
+
+// GrantScaler lets a database login count running jobs and see nothing else.
+// The autoscaler uses it.
+func GrantScaler(ctx context.Context, pool *pgxpool.Pool, login string) error {
+	if _, err := pool.Exec(ctx, "GRANT SELECT (status) ON jobs TO "+pgx.Identifier{login}.Sanitize()); err != nil {
+		return fmt.Errorf("grant %s: %w", login, err)
 	}
 	return nil
 }

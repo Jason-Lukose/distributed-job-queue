@@ -1,0 +1,42 @@
+{{- $ctx := dict "root" $ "name" "migrate" }}
+# Runs before each install and upgrade, while the old pods are still serving, so
+# every migration must also work with the previous version. It uses only values
+# and the existing Secret, because nothing else in the chart exists yet.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "jobqueue.fullname" . }}-migrate
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    # A failed Job stays, for its logs, until the next attempt.
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 280
+  template:
+    metadata:
+      labels:
+        {{- include "jobqueue.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "jobqueue.podDefaults" . | nindent 6 }}
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          {{- include "jobqueue.image" $ctx | nindent 10 }}
+          {{- include "jobqueue.containerSecurity" . | nindent 10 }}
+          env:
+            {{- include "jobqueue.dbEnv" . | nindent 12 }}
+            {{- include "jobqueue.kafkaEnv" . | nindent 12 }}
+            {{- with .Values.worker.autoscaling }}
+            {{- if .enabled }}
+            # Lets the autoscaler's login count running jobs.
+            - {name: SCALER_LOGIN, value: {{ .database.user | quote }}}
+            {{- end }}
+            {{- end }}
+            {{- range $key, $value := .Values.migrate.env }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}

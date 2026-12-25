@@ -1,0 +1,69 @@
+{{- with .Values.worker }}
+{{- if .autoscaling.enabled }}
+{{- $ctx := dict "root" $ "name" "worker" }}
+{{- $name := printf "%s-worker" (include "jobqueue.fullname" $) }}
+# Needs KEDA. Workers are sized by waiting plus running jobs.
+#
+# Kafka lag alone is not enough: a worker commits a message when it claims the
+# job, so lag drops to zero while every worker is still busy, and they would be
+# removed in the middle of their work.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef: {name: {{ $name }}}
+  minReplicaCount: {{ .autoscaling.minReplicas }}
+  maxReplicaCount: {{ .autoscaling.maxReplicas }}
+  pollingInterval: 10
+  advanced:
+    scalingModifiers:
+      formula: waiting + running
+      target: {{ .concurrency | quote }}
+      metricType: AverageValue
+    horizontalPodAutoscalerConfig:
+      behavior:
+        # Up at once, down slowly: removing a worker moves its Kafka partitions.
+        scaleUp: {stabilizationWindowSeconds: 0}
+        scaleDown:
+          stabilizationWindowSeconds: {{ .autoscaling.scaleDownDelaySeconds }}
+          policies: [{type: Percent, value: 50, periodSeconds: 15}]
+  triggers:
+    - type: kafka
+      name: waiting
+      metadata:
+        bootstrapServers: {{ $.Values.kafka.brokers | quote }}
+        consumerGroup: {{ $.Values.kafka.group | quote }}
+        topic: {{ $.Values.kafka.topic | quote }}
+        lagThreshold: {{ .concurrency | quote }}
+        # As the workers do. KEDA's default, latest, would hide waiting jobs
+        # from a group that has not committed yet.
+        offsetResetPolicy: earliest
+        version: 3.6.0
+    - type: postgresql
+      name: running
+      metadata:
+        host: {{ $.Values.database.host | quote }}
+        port: {{ $.Values.database.port | quote }}
+        dbName: {{ $.Values.database.name | quote }}
+        sslmode: {{ $.Values.database.sslmode | quote }}
+        userName: {{ .autoscaling.database.user | quote }}
+        query: SELECT count(*) FROM jobs WHERE status = 'running'
+        targetQueryValue: {{ .concurrency | quote }}
+      authenticationRef: {name: {{ $name }}}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+spec:
+  secretTargetRef:
+    - parameter: password
+      name: {{ .autoscaling.database.existingSecret | quote }}
+      key: {{ .autoscaling.database.passwordKey | quote }}
+{{- end }}
+{{- end }}

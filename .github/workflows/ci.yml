@@ -27,7 +27,7 @@ jobs:
             go.sum
             Makefile
       - run: make setup
-      - run: make check-generated lint vuln secrets
+      - run: make check-generated lint vuln secrets k8s-lint alerts
 
   test:
     runs-on: ubuntu-24.04
@@ -38,3 +38,21 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test
+
+  # The chart on a real cluster, without the add-ons that `make k8s-up` brings.
+  kubernetes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            Makefile
+      - run: make setup
+      - run: make k8s-up
+        env:
+          MINIMAL: "1"
+      - run: make k8s-smoke

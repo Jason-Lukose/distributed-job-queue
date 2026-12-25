@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -66,6 +67,9 @@ func NewServer(s *store.Store, types []string, log *slog.Logger, reg prometheus.
 	reg.MustRegister(seconds)
 	g := grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxMessageBytes),
+		// Clients look up addresses only when they connect, so without this
+		// they would never find a replica added later.
+		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: 5 * time.Minute, MaxConnectionAgeGrace: time.Minute}),
 		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithFilter(filters.Not(filters.HealthCheck())))),
 		grpc.ChainUnaryInterceptor(measure(seconds), intercept(log)),
 	)

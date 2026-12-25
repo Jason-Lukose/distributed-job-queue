@@ -1,0 +1,52 @@
+# kube-prometheus-stack for the local cluster: Prometheus, Alertmanager, and
+# Grafana only. They stay on the control plane, so draining a worker node does
+# not take away the numbers about it. Metrics are lost when the cluster is.
+fullnameOverride: monitoring
+defaultRules: {create: false}
+nodeExporter: {enabled: false}
+kubeStateMetrics: {enabled: false}
+kubernetesServiceMonitors: {enabled: false}
+kubeApiServer: {enabled: false}
+kubelet: {enabled: false}
+kubeControllerManager: {enabled: false}
+coreDns: {enabled: false}
+kubeEtcd: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+
+prometheusOperator:
+  admissionWebhooks: {enabled: false}
+  tls: {enabled: false}
+  kubeletService: {enabled: false}
+  nodeSelector: &node {node-role.kubernetes.io/control-plane: ""}
+  tolerations: &taint [{key: node-role.kubernetes.io/control-plane, effect: NoSchedule}]
+prometheus:
+  prometheusSpec:
+    nodeSelector: *node
+    tolerations: *taint
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 1d
+    # Accept the job queue's own monitors and rules, not only this chart's.
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 768Mi}}
+alertmanager:
+  alertmanagerSpec:
+    nodeSelector: *node
+    tolerations: *taint
+    resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+grafana:
+  testFramework: {enabled: false}
+  # Without bundled plugins, which are most of the usual image.
+  image: {tag: 13.4.1-slim}
+  nodeSelector: *node
+  tolerations: *taint
+  defaultDashboardsEnabled: false
+  # Local only: anyone who can reach it may look, and nobody needs a password.
+  admin: {existingSecret: grafana-admin, userKey: user, passwordKey: password}
+  grafana.ini:
+    auth.anonymous: {enabled: true, org_role: Viewer}
+    analytics: {check_for_updates: false, reporting_enabled: false}
+    dashboards: {default_home_dashboard_path: /tmp/dashboards/jobqueue.json}
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}

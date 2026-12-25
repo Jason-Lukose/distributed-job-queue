@@ -1,0 +1,57 @@
+# Run with: make alerts
+rule_files: [../chart/jobqueue/files/alerts.yaml]
+evaluation_interval: 30s
+tests:
+  - name: a job that waits too long raises one alert, after a minute over the limit
+    interval: 30s
+    input_series:
+      - series: jobqueue_oldest_waiting_seconds
+        values: 0+30x20 # still waiting: 30 s older at each step
+    promql_expr_test:
+      - { expr: jobqueue_oldest_waiting_seconds, eval_time: 2m, exp_samples: [{ labels: jobqueue_oldest_waiting_seconds, value: 120 }] }
+    alert_rule_test:
+      - { eval_time: 3m, alertname: JobsWaitingTooLong }
+      - eval_time: 4m
+        alertname: JobsWaitingTooLong
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: The oldest waiting job has been due for 4m 0s.
+              description: Check that workers are running, that Kafka is up, and that the outbox is draining.
+      - { eval_time: 10m, alertname: QueueNotMeasured }
+
+  - name: a short wait raises nothing
+    interval: 30s
+    input_series:
+      - { series: jobqueue_oldest_waiting_seconds, values: 100x20 }
+    alert_rule_test:
+      - { eval_time: 10m, alertname: JobsWaitingTooLong }
+      - { eval_time: 10m, alertname: JobsDying }
+
+  - name: a dead job raises one alert, even while two schedulers overlap
+    interval: 30s
+    input_series:
+      - { series: 'jobqueue_recently_dead_jobs{type="flaky",pod="a"}', values: _ _ 1 1 1 1 1 1 _x30 }
+      - { series: 'jobqueue_recently_dead_jobs{type="flaky",pod="b"}', values: _ _ _ 1 1 1 1 1 _x30 }
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: JobsDying
+        exp_alerts:
+          - exp_labels: { severity: warning, type: flaky }
+            exp_annotations:
+              summary: flaky jobs have run out of attempts or failed permanently.
+              description: List dead jobs, read their error history, fix the cause, then replay them with RetryJob. This clears after ten minutes; the jobs stay dead.
+      - { eval_time: 20m, alertname: JobsDying } # resolves
+
+  - name: losing every scheduler is noticed
+    interval: 30s
+    input_series:
+      - { series: jobqueue_oldest_waiting_seconds, values: "0 0 _x20" }
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: QueueNotMeasured
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: No scheduler is reporting the queue.
+              description: Check that a scheduler is running and leading, and that it can reach PostgreSQL.
