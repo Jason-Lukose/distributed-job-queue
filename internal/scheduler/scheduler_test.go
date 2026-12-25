@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/Jason-Lukose/distributed-job-queue/internal/ops"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testdb"
 )
@@ -41,6 +43,7 @@ type replica struct {
 	logs bytes.Buffer
 	out  io.Writer
 	stop func()
+	s    *Scheduler
 }
 
 func (r *replica) Write(p []byte) (int, error) {
@@ -65,8 +68,9 @@ func (e env) start(t *testing.T, cfg Config) *replica {
 	log := slog.New(slog.NewTextHandler(r, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	r.s = New(cfg, e.pool, e.store, log)
 	go func() {
-		New(cfg, e.pool, e.store, log).Run(ctx)
+		r.s.Run(ctx)
 		close(done)
 	}()
 	r.stop = func() {
@@ -400,4 +404,61 @@ func TestConfigValidate(t *testing.T) {
 			t.Errorf("%+v was accepted", cfg)
 		}
 	}
+}
+
+// Two sources for one number would make every sum on the dashboard wrong.
+func TestOnlyLeaderReportsQueue(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	later := time.Now().Add(time.Hour)
+	e.submit(t, &later)
+	e.submitDue(t)
+	e.exec(t, `UPDATE jobs SET run_at = now() - interval '90 seconds' WHERE run_at <= now()`)
+	cfg := Config{Tick: tick, Elect: elect}
+	a := e.start(t, cfg)
+	eventually(t, "the leader to report", func() bool { return testutil.CollectAndCount(a.s) == 5 })
+	q := a.s.queue.Load()
+	if q.Waiting != 1 || q.Delayed != 1 || q.Running != 0 || q.OldestWaiting < 90*time.Second || q.OldestWaiting > 3*time.Minute {
+		t.Errorf("queue = %+v", *q)
+	}
+	// Numbers from a leader that can no longer measure must not look current.
+	old := New(cfg, e.pool, e.store, slog.New(slog.DiscardHandler))
+	old.queue.Store(&measurement{q.QueueStats, time.Now().Add(-maxAge + 5*time.Second)})
+	if n := testutil.CollectAndCount(old); n != 5 {
+		t.Errorf("a slow measurement hid the last one: %d numbers, want 5", n)
+	}
+	old.queue.Store(&measurement{q.QueueStats, time.Now().Add(-maxAge - time.Second)})
+	if n := testutil.CollectAndCount(old); n != 0 {
+		t.Errorf("%d numbers from an old measurement, want none", n)
+	}
+	b := e.start(t, cfg)
+	eventually(t, "the follower to lose an election", func() bool { return b.logged("another scheduler leads") > 0 })
+	if n := testutil.CollectAndCount(b.s); n != 0 {
+		t.Errorf("a follower reports %d numbers", n)
+	}
+	a.stop()
+	eventually(t, "the new leader to report", func() bool { return testutil.CollectAndCount(b.s) == 5 })
+	if n := testutil.CollectAndCount(a.s); n != 0 {
+		t.Errorf("the old leader still reports %d numbers", n)
+	}
+}
+
+func TestHealth(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	restore := testdb.Cut(t, e.pool)
+	defer restore()
+	s := New(Config{Tick: tick, Elect: elect}, e.pool, e.store, slog.New(slog.DiscardHandler))
+	s.pulse = ops.NewPulse(callTimeout + 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	time.Sleep(callTimeout + 3*time.Second)
+	if err := s.Health(); err != nil {
+		t.Errorf("unhealthy because PostgreSQL is down: %v", err)
+	}
+	cancel()
+	<-done
+	// A loop that no longer goes round, for whatever reason, is unhealthy.
+	eventually(t, "the stopped loop to be noticed", func() bool { return s.Health() != nil })
 }

@@ -8,6 +8,10 @@ PROTOC_GEN_GRPC_VERSION := v1.6.2
 GOLANGCI_VERSION       := v2.16.0
 GITLEAKS_VERSION       := v8.30.1
 GOVULNCHECK_VERSION    := v1.11.0
+KIND_VERSION           := v0.33.0
+HELM_VERSION           := v4.3.3
+KUBECONFORM_VERSION    := v0.8.0
+PROMTOOL_VERSION       := v0.317.0
 
 TOOLS := \
 	github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION) \
@@ -15,14 +19,18 @@ TOOLS := \
 	google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GRPC_VERSION) \
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION) \
 	github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION) \
-	golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+	golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) \
+	sigs.k8s.io/kind@$(KIND_VERSION) \
+	helm.sh/helm/v4/cmd/helm@$(HELM_VERSION) \
+	github.com/yannh/kubeconform/cmd/kubeconform@$(KUBECONFORM_VERSION) \
+	github.com/prometheus/prometheus/cmd/promtool@$(PROMTOOL_VERSION)
 
 # Works with the GNU Make 3.81 that ships with macOS: tools are called by path
 # because 3.81 ignores an exported PATH for simple commands.
 
 .PHONY: help
 help: ## List the available commands
-	@grep -hE '^[a-z-]+:.*##' Makefile | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z0-9-]+:.*##' Makefile | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
 
 .PHONY: setup
 setup: ## Install pinned development tools into ./bin
@@ -63,9 +71,18 @@ vuln: ## Check dependencies for known vulnerabilities
 secrets: ## Scan the Git history for secrets
 	bin/gitleaks git --redact --no-banner .
 
+.PHONY: k8s-lint
+k8s-lint: ## Check the Helm chart and Kubernetes manifests
+	scripts/k8s.sh lint
+
+.PHONY: alerts
+alerts: ## Test the alert rules
+	bin/promtool check rules deploy/chart/jobqueue/files/alerts.yaml
+	bin/promtool test rules deploy/monitoring/alerts_test.yaml
+
 .PHONY: verify
 verify: ## Run everything CI runs, in parallel
-	$(MAKE) -j 5 check-generated lint vuln secrets test
+	$(MAKE) -j 7 check-generated lint vuln secrets k8s-lint alerts test
 
 .PHONY: up
 up: ## Build and start the whole system (needs only Docker)
@@ -82,6 +99,34 @@ down: ## Stop the system and delete its local data
 .PHONY: images
 images:
 	docker compose --profile tools build
+
+.PHONY: k8s-up
+k8s-up: images ## Run the system on a local Kubernetes cluster, or update it
+	scripts/k8s.sh up
+
+.PHONY: k8s-smoke
+k8s-smoke: ## Run one job of each type inside the cluster
+	scripts/k8s.sh smoke
+
+.PHONY: k8s-open
+k8s-open: ## Show the dashboard, alerts, and traces on this machine
+	scripts/k8s.sh open
+
+.PHONY: k8s-scale-check
+k8s-scale-check: ## A burst of jobs must add workers, then remove them
+	scripts/k8s-check.sh scale
+
+.PHONY: k8s-alert-check
+k8s-alert-check: ## Stop the workers and create a dead job; alerts must arrive
+	scripts/k8s-check.sh alert
+
+.PHONY: k8s-upgrade-check
+k8s-upgrade-check: ## Upgrade and drain a node under load; no job may be lost
+	scripts/k8s-check.sh upgrade
+
+.PHONY: k8s-down
+k8s-down: ## Delete the local cluster and its data
+	scripts/k8s.sh down
 
 RUNS ?= 3
 

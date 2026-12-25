@@ -14,15 +14,20 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/filters"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/Jason-Lukose/distributed-job-queue/gen/jobqueue/v1"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/tracing"
 )
 
 // Limits on what a client may ask for.
@@ -54,11 +59,37 @@ type server struct {
 }
 
 // NewServer returns a gRPC server that accepts the given job types.
-func NewServer(s *store.Store, types []string, log *slog.Logger) *grpc.Server {
-	g := grpc.NewServer(grpc.MaxRecvMsgSize(maxMessageBytes), grpc.UnaryInterceptor(intercept(log)))
+func NewServer(s *store.Store, types []string, log *slog.Logger, reg prometheus.Registerer) *grpc.Server {
+	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "jobqueue_api_request_seconds", Help: "Time to answer a request, by method and gRPC code.",
+		Buckets: []float64{.001, .0025, .005, .01, .025, .05, .075, .1, .15, .25, .5, 1, 2.5, 5, 10},
+	}, []string{"method", "code"})
+	reg.MustRegister(seconds)
+	g := grpc.NewServer(
+		grpc.MaxRecvMsgSize(maxMessageBytes),
+		// Clients look up addresses only when they connect, so without this
+		// they would never find a replica added later.
+		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: 5 * time.Minute, MaxConnectionAgeGrace: time.Minute}),
+		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithFilter(filters.Not(filters.HealthCheck())))),
+		grpc.ChainUnaryInterceptor(measure(seconds), intercept(log)),
+	)
 	pb.RegisterJobQueueServiceServer(g, &server{store: s, types: types})
 	healthpb.RegisterHealthServer(g, &health{store: s})
 	return g
+}
+
+// measure times each request except health checks, which would drown the rest.
+func measure(seconds *prometheus.HistogramVec) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		method, ours := strings.CutPrefix(info.FullMethod, "/"+pb.JobQueueService_ServiceDesc.ServiceName+"/")
+		if !ours {
+			return next(ctx, req)
+		}
+		start := time.Now()
+		resp, err := next(ctx, req)
+		seconds.WithLabelValues(method, status.Code(err).String()).Observe(time.Since(start).Seconds())
+		return resp, err
+	}
 }
 
 // intercept limits each request's time, survives panics, and turns every error
@@ -124,6 +155,7 @@ func (s *server) SubmitJob(ctx context.Context, r *pb.SubmitJobRequest) (*pb.Sub
 	if err != nil {
 		return nil, err
 	}
+	n.TraceParent = tracing.Parent(ctx)
 	job, duplicate, err := s.store.Submit(ctx, n)
 	if err != nil {
 		return nil, err

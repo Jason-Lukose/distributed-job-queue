@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["database", "kafka", "image", "otel", "probes", "metrics", "api", "publisher", "scheduler", "worker", "migrate"],
+  "properties": {
+    "global": {"type": "object"},
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "port", "user", "name", "sslmode", "existingSecret", "passwordKey"],
+      "properties": {
+        "host": {"$ref": "#/definitions/text"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "user": {"$ref": "#/definitions/text"},
+        "name": {"$ref": "#/definitions/text"},
+        "sslmode": {"enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]},
+        "existingSecret": {"$ref": "#/definitions/text"},
+        "passwordKey": {"$ref": "#/definitions/text"}
+      }
+    },
+    "kafka": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["brokers", "topic", "group", "replication"],
+      "properties": {
+        "brokers": {"$ref": "#/definitions/text"},
+        "topic": {"$ref": "#/definitions/text"},
+        "group": {"$ref": "#/definitions/text"},
+        "replication": {"type": "integer", "minimum": 1}
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tag", "pullPolicy"],
+      "properties": {
+        "prefix": {"type": "string"},
+        "tag": {"$ref": "#/definitions/text"},
+        "tags": {"$ref": "#/definitions/strings"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "otel": {"type": "object", "additionalProperties": false, "properties": {"endpoint": {"type": "string"}}},
+    "probes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grpc", "http"],
+      "properties": {"grpc": {"type": "boolean"}, "http": {"type": "boolean"}}
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "monitor", "alerts", "dashboard"],
+      "properties": {
+        "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+        "alerts": {"$ref": "#/definitions/switch"},
+        "dashboard": {"$ref": "#/definitions/switch"},
+        "monitor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "labels": {"$ref": "#/definitions/strings"},
+            "interval": {"$ref": "#/definitions/text"}
+          }
+        }
+      }
+    },
+    "api": {
+      "allOf": [{"$ref": "#/definitions/service"}],
+      "required": ["replicas", "port", "preStopSeconds"],
+      "properties": {"terminationGracePeriodSeconds": {"minimum": 21}}
+    },
+    "publisher": {
+      "allOf": [{"$ref": "#/definitions/service"}],
+      "required": ["replicas"],
+      "properties": {"terminationGracePeriodSeconds": {"minimum": 35}}
+    },
+    "scheduler": {"allOf": [{"$ref": "#/definitions/service"}], "required": ["replicas"]},
+    "worker": {
+      "allOf": [{"$ref": "#/definitions/service"}],
+      "required": ["replicas", "autoscaling", "concurrency"],
+      "properties": {"terminationGracePeriodSeconds": {"minimum": 65}}
+    },
+    "migrate": {"type": "object", "required": ["resources"], "properties": {"resources": {"$ref": "#/definitions/resources"}, "env": {"$ref": "#/definitions/strings"}}}
+  },
+  "definitions": {
+    "switch": {"type": "object", "additionalProperties": false, "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}}},
+    "text": {"type": "string", "minLength": 1},
+    "strings": {"type": "object", "additionalProperties": {"type": "string"}},
+    "resources": {
+      "type": "object",
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": {"type": "object", "required": ["cpu", "memory"]},
+        "limits": {"type": "object", "required": ["memory"]}
+      }
+    },
+    "service": {
+      "type": "object",
+      "required": ["resources", "terminationGracePeriodSeconds"],
+      "properties": {
+        "replicas": {"type": "integer", "minimum": 1},
+        "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+        "preStopSeconds": {"type": "integer", "minimum": 1},
+        "terminationGracePeriodSeconds": {"type": "integer"},
+        "concurrency": {"type": "integer", "minimum": 1},
+        "callbackAllowlist": {"type": "string"},
+        "autoscaling": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "minReplicas", "maxReplicas", "scaleDownDelaySeconds", "database"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "minReplicas": {"type": "integer", "minimum": 1},
+            "maxReplicas": {"type": "integer", "minimum": 1, "maximum": 12},
+            "scaleDownDelaySeconds": {"type": "integer", "minimum": 0, "maximum": 3600},
+            "database": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["user", "existingSecret", "passwordKey"],
+              "properties": {
+                "user": {"$ref": "#/definitions/text"},
+                "existingSecret": {"$ref": "#/definitions/text"},
+                "passwordKey": {"$ref": "#/definitions/text"}
+              }
+            }
+          }
+        },
+        "env": {"$ref": "#/definitions/strings"},
+        "resources": {"$ref": "#/definitions/resources"}
+      }
+    }
+  }
+}

@@ -15,11 +15,13 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Jason-Lukose/distributed-job-queue/internal/ops"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 )
 
@@ -32,6 +34,12 @@ const (
 	batch = 500
 	// callTimeout stops an unresponsive database from hanging the loop.
 	callTimeout = 5 * time.Second
+	// The queue is measured this often. A busy database may be too slow to
+	// answer, so an old measurement counts until maxAge; if it vanished at once,
+	// alerts would start over at every gap.
+	measureEvery   = 5 * time.Second
+	measureTimeout = 20 * time.Second
+	maxAge         = time.Minute
 )
 
 // Config sets the scheduler's pace.
@@ -58,6 +66,9 @@ type Scheduler struct {
 	// ends it. Without this, a leader whose machine froze or lost its network
 	// would keep the lock until TCP gave up, which can take hours.
 	silence time.Duration
+	pulse   *ops.Pulse
+	// queue holds the latest measurement while this replica leads.
+	queue atomic.Pointer[measurement]
 }
 
 // New returns a Scheduler. The config must already be valid.
@@ -66,12 +77,17 @@ func New(cfg Config, pool *pgxpool.Pool, s *store.Store, log *slog.Logger) *Sche
 		cfg: cfg, pool: pool, store: s, log: log,
 		// A healthy leader pings at least once per tick plus one call.
 		silence: cfg.Tick + 3*callTimeout,
+		pulse:   ops.NewPulse(time.Minute + cfg.Tick + cfg.Elect),
 	}
 }
+
+// Health returns an error if the scheduler has hung.
+func (s *Scheduler) Health() error { return s.pulse.Check() }
 
 // Run leads whenever it can, until ctx ends. Database failures never end it.
 func (s *Scheduler) Run(ctx context.Context) {
 	for ctx.Err() == nil {
+		s.pulse.Beat()
 		conn, err := s.elect(ctx)
 		switch {
 		case ctx.Err() != nil:
@@ -137,6 +153,14 @@ func (s *Scheduler) disconnect(ctx context.Context, conn *pgx.Conn) {
 func (s *Scheduler) lead(ctx context.Context, conn *pgx.Conn) error {
 	tick := time.NewTicker(s.cfg.Tick)
 	defer tick.Stop()
+	// Beside the work, so that a slow measurement does not hold it up.
+	measureCtx, stop := context.WithCancel(ctx)
+	measuring := make(chan struct{})
+	go func() {
+		defer close(measuring)
+		s.measure(measureCtx)
+	}()
+	defer func() { stop(); <-measuring }()
 	for {
 		// A problem with one kind of work must not hold up the other.
 		if err := errors.Join(s.drain(ctx, conn, s.reap), s.drain(ctx, conn, s.dispatch)); err != nil {
@@ -154,6 +178,7 @@ func (s *Scheduler) lead(ctx context.Context, conn *pgx.Conn) error {
 // before each one.
 func (s *Scheduler) drain(ctx context.Context, conn *pgx.Conn, step func(context.Context) (int, error)) error {
 	for {
+		s.pulse.Beat()
 		// A live session still holds its locks.
 		if err := call(ctx, conn.Ping); err != nil {
 			return err

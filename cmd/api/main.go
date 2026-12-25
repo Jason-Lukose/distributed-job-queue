@@ -10,6 +10,7 @@ import (
 	"github.com/Jason-Lukose/distributed-job-queue/internal/api"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/app"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/ops"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 )
 
@@ -21,6 +22,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	var env app.Env
 	// There is no authentication yet, so only this machine can connect by default.
 	addr := env.String("LISTEN_ADDR", "127.0.0.1:50051")
+	opsAddr := env.OpsAddr()
 	conns := env.Int("DB_MAX_CONNS", 20)
 	if err := env.Err(); err != nil {
 		return err
@@ -34,7 +36,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	srv := api.NewServer(store.New(pool), handlers.Types(), log)
+	jobs := store.New(pool)
+	reg := ops.NewRegistry(jobs)
+	srv := api.NewServer(jobs, handlers.Types(), log, reg)
+	stopOps, err := ops.Serve(ctx, opsAddr, reg, ops.Alive)
+	if err != nil {
+		return err
+	}
+	defer stopOps()
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(lis) }()
 	log.Info("listening", "address", addr)

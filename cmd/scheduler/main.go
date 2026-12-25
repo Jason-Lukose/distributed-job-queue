@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/app"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/ops"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/scheduler"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 )
@@ -19,6 +21,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		Tick:  env.Duration("SCHEDULER_TICK", 500*time.Millisecond),
 		Elect: env.Duration("SCHEDULER_ELECT", 2*time.Second),
 	}
+	opsAddr := env.OpsAddr()
 	if err := env.Err(); err != nil {
 		return err
 	}
@@ -32,6 +35,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	defer pool.Close()
 	log.Info("started")
-	scheduler.New(cfg, pool, store.New(pool), log).Run(ctx)
+	jobs := store.New(pool)
+	jobs.ReportTypes(handlers.Types()...)
+	s := scheduler.New(cfg, pool, jobs, log)
+	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(jobs, s), s.Health)
+	if err != nil {
+		return err
+	}
+	defer stopOps()
+	s.Run(ctx)
 	return nil
 }

@@ -16,13 +16,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/tracing"
 )
 
 // Main runs a service until it returns or receives SIGINT or SIGTERM.
 func Main(name string, run func(context.Context, *slog.Logger) error) {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", name)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	err := run(ctx, log)
+	flush, err := tracing.Setup(ctx, name)
+	if err == nil {
+		err = run(ctx, log)
+		flush()
+	}
 	stop()
 	if err != nil {
 		log.Error("stopped", "error", err)
@@ -84,6 +89,10 @@ func (e *Env) Duration(name string, def time.Duration) time.Duration {
 	}
 	return d
 }
+
+// OpsAddr is where /metrics and /healthz are served. Only this machine can
+// connect by default.
+func (e *Env) OpsAddr() string { return e.String("OPS_ADDR", "127.0.0.1:0") }
 
 // Kafka returns the broker, topic, and group settings.
 func (e *Env) Kafka() queue.Config {

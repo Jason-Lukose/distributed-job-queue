@@ -14,9 +14,47 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testdb"
 )
+
+func TestScalerLoginSeesOnlyStatus(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := context.Background()
+	// Logins are shared by every database on the server, so use a unique name.
+	login := fmt.Sprintf("Scaler-%d", rand.Uint64())
+	name := pgx.Identifier{login}.Sanitize()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE ROLE " + name)
+	defer exec("DROP ROLE " + name)
+	defer exec("DROP OWNED BY " + name)
+	wantErr(t, GrantScaler(ctx, s.pool, login), nil)
+	for sql, allowed := range map[string]bool{
+		"SELECT count(*) FROM jobs WHERE status = 'running'": true,
+		"SELECT payload FROM jobs":                           false,
+		"SELECT tenant_id FROM jobs":                         false,
+		"DELETE FROM jobs":                                   false,
+		"SELECT * FROM outbox":                               false,
+	} {
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+name); err != nil {
+				t.Fatal(err)
+			}
+			_, err := tx.Exec(ctx, sql)
+			return err
+		})
+		if (err == nil) != allowed {
+			t.Errorf("%s: err %v, want allowed=%v", sql, err, allowed)
+		}
+	}
+}
 
 const longLease = time.Minute
 
@@ -168,6 +206,50 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	}
 }
 
+// A migration that waits for a busy table must not make job traffic wait too.
+func TestMigrationYieldsToTraffic(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s := newStore(t)
+	p, closeDB, err := migrator(s.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := p.DownTo(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	// The publisher holds a transaction like this one while Kafka is slow.
+	busy, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Rollback(context.WithoutCancel(ctx)) }() // or a failure here would hang
+	if _, err := busy.Exec(ctx, "SELECT FROM jobs"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Migrate(ctx, s.pool) }()
+	var slowest time.Duration
+	for began := time.Now(); time.Since(began) < 7*time.Second; time.Sleep(10 * time.Millisecond) {
+		start := time.Now()
+		if _, err := s.pool.Exec(ctx, "SELECT FROM jobs"); err != nil {
+			t.Fatal(err)
+		}
+		slowest = max(slowest, time.Since(start))
+	}
+	if slowest < 500*time.Millisecond || slowest > 4*time.Second {
+		t.Errorf("traffic waited %s, want about 2s: the lock timeout", slowest)
+	}
+	if err := busy.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("migration did not finish once the table was free: %v", err)
+	}
+}
+
 func TestSubmitConcurrentSameKeyCreatesOneJob(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
@@ -304,8 +386,8 @@ func TestFencingRejectsWorkerAfterReclaim(t *testing.T) {
 	_, err := s.Fail(ctx, old.ID, old.FencingToken, "x", true, 0)
 	wantErr(t, err, ErrStaleLease)
 	wantErr(t, s.Release(ctx, old.ID, old.FencingToken), ErrStaleLease)
-	if got := s.StaleResults(); got != 3 {
-		t.Errorf("counted %d stale results, want 3", got)
+	if got := testutil.ToFloat64(s.metrics.stale); got != 3 {
+		t.Errorf("counted %v stale results, want 3", got)
 	}
 
 	if err := s.Complete(ctx, current.ID, current.FencingToken); err != nil {

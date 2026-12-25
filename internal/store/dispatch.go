@@ -41,26 +41,33 @@ func (s *Store) DispatchDue(ctx context.Context, limit int) (int, error) {
 	return int(tag.RowsAffected()), nil
 }
 
+// Announcement tells workers that a job may be ready.
+type Announcement struct {
+	JobID       string
+	TraceParent string
+}
+
 // PublishOutbox passes up to limit waiting announcements to send and deletes
 // them if it succeeds. Rows stay locked meanwhile, so several publishers share
 // the work instead of repeating it.
 //
 // A crash after send but before the commit leaves the rows in place, and they
 // are sent again: an announcement can be repeated, but never lost.
-func (s *Store) PublishOutbox(ctx context.Context, limit int, send func(ctx context.Context, jobIDs []string) error) (int, error) {
+func (s *Store) PublishOutbox(ctx context.Context, limit int, send func(context.Context, []Announcement) error) (int, error) {
 	var sent int
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id, job_id::text FROM outbox ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED`, limit)
+			SELECT o.id, o.job_id::text, j.trace_parent FROM outbox o JOIN jobs j ON j.id = o.job_id
+			ORDER BY o.id LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, limit)
 		if err != nil {
 			return err
 		}
 		var ids []int64
-		var jobIDs []string
+		var batch []Announcement
 		var id int64
-		var jobID string
-		if _, err := pgx.ForEachRow(rows, []any{&id, &jobID}, func() error {
-			ids, jobIDs = append(ids, id), append(jobIDs, jobID)
+		var a Announcement
+		if _, err := pgx.ForEachRow(rows, []any{&id, &a.JobID, &a.TraceParent}, func() error {
+			ids, batch = append(ids, id), append(batch, a)
 			return nil
 		}); err != nil {
 			return err
@@ -68,7 +75,7 @@ func (s *Store) PublishOutbox(ctx context.Context, limit int, send func(ctx cont
 		if len(ids) == 0 {
 			return nil
 		}
-		if err := send(ctx, jobIDs); err != nil {
+		if err := send(ctx, batch); err != nil {
 			return err
 		}
 		sent = len(ids)

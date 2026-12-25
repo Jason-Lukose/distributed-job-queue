@@ -14,3 +14,6 @@ PROJECT_REQUIREMENTS.md
 # Local tooling
 .claude/settings.local.json
 .DS_Store
+
+# Login for the local Kubernetes cluster.
+.kube/

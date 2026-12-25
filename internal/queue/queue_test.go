@@ -181,3 +181,73 @@ func TestRecoversFromRecreatedTopic(t *testing.T) {
 	}
 	receive(jobID(2))
 }
+
+// If the last commit of a quiet topic failed and nobody tried again, finished
+// work would count as waiting until the next message, and mislead autoscaling.
+func TestFailedCommitIsRetried(t *testing.T) {
+	t.Parallel()
+	ctx, cfg := testContext(t), testkafka.WithTopic(t)
+	send(t, cfg, jobID(1))
+	c := consumer(t, cfg)
+	batch := c.Next(ctx, 10)
+	dead, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := batch.Done(dead); err == nil {
+		t.Fatal("the commit was meant to fail")
+	}
+	if n := committed(t, cfg); n != 0 {
+		t.Fatalf("committed %d messages too early", n)
+	}
+	// No new message arrives.
+	idle, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	c.Next(idle, 10)
+	if n := committed(t, cfg); n != 1 {
+		t.Errorf("committed %d messages, want 1", n)
+	}
+}
+
+// Success on one partition must not hide an earlier failure on another.
+func TestLaterCommitCoversEarlierFailure(t *testing.T) {
+	t.Parallel()
+	ctx, cfg := testContext(t), testkafka.WithTopic(t)
+	const n = 24 // enough to use several partitions
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = jobID(i)
+	}
+	send(t, cfg, ids...)
+	c := consumer(t, cfg)
+	dead, cancel := context.WithCancel(ctx)
+	cancel()
+	got := 0
+	for got < n-1 {
+		batch := c.Next(ctx, n-1-got)
+		got += len(batch.JobIDs)
+		if err := batch.Done(dead); err == nil {
+			t.Fatal("the commit was meant to fail")
+		}
+		c.ForgetFailure()
+	}
+	if err := c.Next(ctx, 1).Done(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := committed(t, cfg); got != n {
+		t.Errorf("committed %d messages, want %d", got, n)
+	}
+}
+
+func committed(t *testing.T, cfg queue.Config) (n int64) {
+	t.Helper()
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	offsets, err := kadm.NewClient(client).FetchOffsets(testContext(t), cfg.Group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offsets.Each(func(o kadm.OffsetResponse) { n += max(o.At, 0) })
+	return n
+}

@@ -46,6 +46,10 @@ func (s *Store) Claim(ctx context.Context, workerID string, lease time.Duration,
 	if err != nil {
 		return nil, fmt.Errorf("claim jobs: %w", err)
 	}
+	for _, j := range jobs {
+		// Both times come from PostgreSQL; the claim has just set UpdatedAt.
+		s.metrics.wait.WithLabelValues(j.Type).Observe(j.UpdatedAt.Sub(j.RunAt).Seconds())
+	}
 	return jobs, nil
 }
 
@@ -100,32 +104,39 @@ func (s *Store) Release(ctx context.Context, id string, token int64) error {
 // Arguments: $1 job ID, $2 token, $3 outcome, $4 error, $5 onwards extra.
 func (s *Store) finish(ctx context.Context, outcome, msg, set, id string, token int64, extra ...any) (Status, error) {
 	args := append([]any{id, token, outcome, cleanError(msg)}, extra...)
-	status, err := lockThenQuery(ctx, s, pgx.RowTo[Status], id, `
+	end, err := lockThenQuery(ctx, s, pgx.RowToStructByPos[struct {
+		Type    string
+		Status  Status
+		Seconds float64
+	}], id, `
 		WITH job AS (
 			UPDATE jobs SET lease_owner = NULL, lease_expires_at = NULL,
 				updated_at = clock_timestamp(), `+set+`
 			WHERE `+holdsLease+`
-			RETURNING id, fencing_token, status
+			RETURNING id, type, fencing_token, status
 		), attempt AS (
 			UPDATE job_attempts a SET outcome = $3, error = $4, finished_at = clock_timestamp()
 			FROM job WHERE a.job_id = job.id AND a.fencing_token = job.fencing_token
+			RETURNING extract(epoch FROM a.finished_at - a.started_at)::float8 AS seconds
 		)
-		SELECT status FROM job`, args...)
+		SELECT type, status, COALESCE(seconds, 0) FROM job LEFT JOIN attempt ON true`, args...)
 	if errors.Is(err, pgx.ErrNoRows) {
-		s.staleResults.Add(1)
+		s.metrics.stale.Inc()
 		return "", ErrStaleLease
 	}
 	if err != nil {
 		return "", fmt.Errorf("record %s: %w", outcome, err)
 	}
-	return status, nil
+	s.metrics.ended(end.Type, outcome, end.Status)
+	s.metrics.run.WithLabelValues(end.Type, outcome).Observe(end.Seconds)
+	return end.Status, nil
 }
 
 // Reap ends leases that expired, which is how a crashed worker's jobs come
 // back. The lost attempt still counts, so a job that keeps crashing workers
 // ends up dead instead of looping forever.
 func (s *Store) Reap(ctx context.Context, limit int) (requeued, dead int, err error) {
-	err = s.pool.QueryRow(ctx, `
+	rows, err := s.pool.Query(ctx, `
 		WITH expired AS (
 			SELECT id FROM jobs WHERE status = 'running' AND lease_expires_at <= now()
 			ORDER BY lease_expires_at LIMIT $1
@@ -138,16 +149,31 @@ func (s *Store) Reap(ctx context.Context, limit int) (requeued, dead int, err er
 				dispatch_at = clock_timestamp(), dispatch_count = 0,
 				last_error = 'lease expired', updated_at = clock_timestamp()
 			FROM expired WHERE j.id = expired.id
-			RETURNING j.id, j.fencing_token, j.status
+			RETURNING j.id, j.type, j.fencing_token, j.status
 		), attempt AS (
 			UPDATE job_attempts a SET outcome = 'lease_expired', error = 'lease expired',
 				finished_at = clock_timestamp()
 			FROM reaped r WHERE a.job_id = r.id AND a.fencing_token = r.fencing_token
 		)
-		SELECT count(*) FILTER (WHERE status = 'queued'), count(*) FILTER (WHERE status = 'dead')
-		FROM reaped`, limit).Scan(&requeued, &dead)
+		SELECT type, status FROM reaped`, limit)
 	if err != nil {
 		return 0, 0, fmt.Errorf("reap expired leases: %w", err)
+	}
+	type ended struct {
+		Type   string
+		Status Status
+	}
+	jobs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ended])
+	if err != nil {
+		return 0, 0, fmt.Errorf("reap expired leases: %w", err)
+	}
+	for _, j := range jobs {
+		s.metrics.ended(j.Type, "lease_expired", j.Status)
+		if j.Status == StatusDead {
+			dead++
+		} else {
+			requeued++
+		}
 	}
 	return requeued, dead, nil
 }

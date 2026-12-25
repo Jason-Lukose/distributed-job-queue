@@ -23,8 +23,13 @@ import (
 // partition belongs to one worker. Twelve divides evenly among 2, 3, 4, or 6.
 const Partitions = 12
 
+// sendRetries is how often one send is retried within its time limit. The
+// outbox keeps the messages, so giving up only means trying again later.
+const sendRetries = 6
+
 const (
 	sendTimeout   = 10 * time.Second
+	repairTimeout = 10 * time.Second
 	commitTimeout = 5 * time.Second
 	errorPause    = 500 * time.Millisecond
 )
@@ -90,6 +95,10 @@ func NewProducer(cfg Config) (*Producer, error) {
 		// make a send that times out during an outage impossible to abandon.
 		kgo.DisableIdempotentWrite(),
 		kgo.RecordDeliveryTimeout(sendTimeout),
+		// Notice a lost topic quickly instead of retrying until the timeout.
+		kgo.RecordRetries(sendRetries),
+		kgo.UnknownTopicRetries(sendRetries),
+		kgo.MetadataMinAge(time.Second),
 		kgo.ProducerLinger(0),
 	)
 	if err != nil {
@@ -113,7 +122,10 @@ func (p *Producer) Send(ctx context.Context, jobIDs []string) error {
 			// The client never follows a recreated topic unless told to forget
 			// the old one.
 			p.client.PurgeTopicsFromProducing(p.cfg.Topic)
-			err = errors.Join(err, EnsureTopic(ctx, p.cfg))
+			// The failed send may have used up its own time.
+			repairCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), repairTimeout)
+			defer cancel()
+			err = errors.Join(err, EnsureTopic(repairCtx, p.cfg))
 		}
 		return fmt.Errorf("send to Kafka: %w", err)
 	}
@@ -128,6 +140,8 @@ type Consumer struct {
 	client *kgo.Client
 	topic  string
 	log    *slog.Logger
+	// behind is set when a commit failed, so that Next tries it again.
+	behind bool
 }
 
 // NewConsumer joins the group. Offsets are committed only by Batch.Done.
@@ -161,13 +175,24 @@ type Batch struct {
 	Done func(context.Context) error
 }
 
-// Next waits for messages and returns at most limit of them. Messages beyond
+// Next waits for messages and returns at most limit of them. The previous batch
+// must be handled first; if its commit failed, Next tries that again, so that
+// Kafka does not count finished work as waiting. Messages beyond
 // the limit stay uncommitted, so they still count as waiting work. It returns
 // an empty batch when ctx ends or after an error, which it logs.
 func (c *Consumer) Next(ctx context.Context, limit int) Batch {
-	fetches := c.client.PollRecords(ctx, limit)
+	pollCtx := ctx
+	if c.behind {
+		if err := c.commit(ctx); err != nil {
+			// Look for messages only briefly, then try again.
+			var cancel context.CancelFunc
+			pollCtx, cancel = context.WithTimeout(ctx, errorPause)
+			defer cancel()
+		}
+	}
+	fetches := c.client.PollRecords(pollCtx, limit)
 	records := fetches.Records()
-	if errs := fetches.Errors(); len(errs) > 0 && ctx.Err() == nil {
+	if errs := fetches.Errors(); len(errs) > 0 && pollCtx.Err() == nil {
 		c.log.Warn("fetch failed", "partition", errs[0].Partition, "error", errs[0].Err, "errors", len(errs))
 		if slices.ContainsFunc(errs, func(e kgo.FetchError) bool { return errors.Is(e.Err, kerr.UnknownTopicID) }) {
 			// As in Send: forget the old topic to follow the new one.
@@ -186,12 +211,7 @@ func (c *Consumer) Next(ctx context.Context, limit int) Batch {
 		if len(records) == 0 {
 			return nil
 		}
-		ctx, cancel := context.WithTimeout(ctx, commitTimeout)
-		defer cancel()
-		if err := c.client.CommitRecords(ctx, records...); err != nil {
-			return fmt.Errorf("commit offsets: %w", err)
-		}
-		return nil
+		return c.commit(ctx)
 	}}
 	for _, r := range records {
 		// One malformed message must not block its partition forever.
@@ -202,6 +222,20 @@ func (c *Consumer) Next(ctx context.Context, limit int) Batch {
 		b.JobIDs = append(b.JobIDs, string(r.Value))
 	}
 	return b
+}
+
+// commit covers every message returned so far, not only the last batch, so one
+// success makes up for all earlier failures. All of them have been handled,
+// because Next is not called before the previous batch is.
+func (c *Consumer) commit(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, commitTimeout)
+	defer cancel()
+	err := c.client.CommitUncommittedOffsets(ctx)
+	c.behind = err != nil
+	if err != nil {
+		return fmt.Errorf("commit offsets: %w", err)
+	}
+	return nil
 }
 
 // Close leaves the group, so other workers take over the partitions at once

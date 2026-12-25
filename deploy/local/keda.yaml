@@ -1,0 +1,7 @@
+# KEDA for the local cluster, on the control plane for the same reason as
+# PostgreSQL and Kafka: draining a worker node must not remove it.
+operator: &where
+  nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, effect: NoSchedule}]
+metricsServer: *where
+webhooks: *where

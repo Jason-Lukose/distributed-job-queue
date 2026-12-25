@@ -1,0 +1,128 @@
+{
+  "type": "object",
+  "required": [
+    "spec"
+  ],
+  "properties": {
+    "spec": {
+      "type": "object",
+      "required": [
+        "template"
+      ],
+      "properties": {
+        "template": {
+          "type": "object",
+          "required": [
+            "spec"
+          ],
+          "properties": {
+            "spec": {
+              "type": "object",
+              "required": [
+                "automountServiceAccountToken",
+                "securityContext",
+                "containers"
+              ],
+              "properties": {
+                "automountServiceAccountToken": {
+                  "const": false
+                },
+                "securityContext": {
+                  "type": "object",
+                  "required": [
+                    "runAsNonRoot",
+                    "seccompProfile"
+                  ],
+                  "properties": {
+                    "runAsNonRoot": {
+                      "const": true
+                    },
+                    "seccompProfile": {
+                      "type": "object",
+                      "required": [
+                        "type"
+                      ],
+                      "properties": {
+                        "type": {
+                          "const": "RuntimeDefault"
+                        }
+                      }
+                    }
+                  }
+                },
+                "containers": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "securityContext",
+                      "resources",
+                      "livenessProbe",
+                      "readinessProbe"
+                    ],
+                    "properties": {
+                      "securityContext": {
+                        "type": "object",
+                        "required": [
+                          "allowPrivilegeEscalation",
+                          "readOnlyRootFilesystem",
+                          "capabilities"
+                        ],
+                        "properties": {
+                          "allowPrivilegeEscalation": {
+                            "const": false
+                          },
+                          "readOnlyRootFilesystem": {
+                            "const": true
+                          },
+                          "capabilities": {
+                            "type": "object",
+                            "required": [
+                              "drop"
+                            ],
+                            "properties": {
+                              "drop": {
+                                "const": [
+                                  "ALL"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "resources": {
+                        "type": "object",
+                        "required": [
+                          "requests",
+                          "limits"
+                        ],
+                        "properties": {
+                          "requests": {
+                            "type": "object",
+                            "required": [
+                              "cpu",
+                              "memory"
+                            ],
+                            "properties": {}
+                          },
+                          "limits": {
+                            "type": "object",
+                            "required": [
+                              "memory"
+                            ],
+                            "properties": {}
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

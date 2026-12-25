@@ -10,6 +10,7 @@ import (
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/app"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/ops"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/worker"
@@ -36,6 +37,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		BackoffMax:    env.Duration("WORKER_BACKOFF_MAX", 5*time.Minute),
 	}
 	kafka := env.Kafka()
+	opsAddr := env.OpsAddr()
 	allowed := strings.Split(env.String("CALLBACK_ALLOWLIST", ""), ",")
 	if err := env.Err(); err != nil {
 		return err
@@ -50,12 +52,19 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer pool.Close()
+	jobs := store.New(pool)
+	jobs.ReportTypes(handlers.Types()...)
+	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(jobs), ops.Alive)
+	if err != nil {
+		return err
+	}
+	defer stopOps()
 	messages, err := queue.NewConsumer(kafka, log)
 	if err != nil {
 		return err
 	}
 	log.Info("started", "worker", cfg.ID, "concurrency", cfg.Concurrency)
-	worker.New(cfg, messages, store.New(pool), map[string]handlers.Func{
+	worker.New(cfg, messages, jobs, map[string]handlers.Func{
 		handlers.TypeChecksum:     handlers.Checksum,
 		handlers.TypeFlaky:        handlers.Flaky,
 		handlers.TypeHTTPCallback: handlers.HTTPCallback(allowed),

@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -63,6 +62,8 @@ type Job struct {
 	UpdatedAt    time.Time
 	FinishedAt   *time.Time
 	LastError    string
+	// TraceParent continues the trace of the request that submitted the job.
+	TraceParent string
 }
 
 // Attempt records one claim of a job.
@@ -85,33 +86,31 @@ type NewJob struct {
 	MaxAttempts    int32
 	RunAt          *time.Time // nil means now
 	Timeout        time.Duration
+	TraceParent    string // W3C trace context, or empty
 }
 
-// Store runs job transitions against PostgreSQL.
+// Store runs job transitions against PostgreSQL. It is also a
+// prometheus.Collector that reports them.
 type Store struct {
-	pool         *pgxpool.Pool
-	staleResults atomic.Int64
+	pool    *pgxpool.Pool
+	metrics metrics
 }
 
 // New returns a Store that uses pool.
-func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
-
-// StaleResults is how many results were rejected because the worker had lost
-// its lease.
-func (s *Store) StaleResults() int64 { return s.staleResults.Load() }
+func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool, metrics: newMetrics()} }
 
 // Ping reports whether PostgreSQL is reachable.
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 const jobColumns = `id::text, tenant_id, type, payload, priority, status, attempt_count,
-	max_attempts, fencing_token, run_at, timeout_ms, created_at, updated_at, finished_at, last_error`
+	max_attempts, fencing_token, run_at, timeout_ms, created_at, updated_at, finished_at, last_error, trace_parent`
 
 func scanJob(row pgx.CollectableRow) (Job, error) {
 	var j Job
 	var timeoutMS int64
 	err := row.Scan(&j.ID, &j.TenantID, &j.Type, &j.Payload, &j.Priority, &j.Status, &j.AttemptCount,
 		&j.MaxAttempts, &j.FencingToken, &j.RunAt, &timeoutMS, &j.CreatedAt, &j.UpdatedAt,
-		&j.FinishedAt, &j.LastError)
+		&j.FinishedAt, &j.LastError, &j.TraceParent)
 	j.Timeout = time.Duration(timeoutMS) * time.Millisecond
 	return j, err
 }
@@ -182,18 +181,19 @@ func (s *Store) Submit(ctx context.Context, n NewJob) (Job, bool, error) {
 	job, err := s.queryJob(ctx, `
 		WITH job AS (
 			INSERT INTO jobs (tenant_id, type, payload, idempotency_key, request_hash,
-			                  priority, max_attempts, run_at, timeout_ms, dispatch_at, dispatch_count)
+			                  priority, max_attempts, run_at, timeout_ms, dispatch_at, dispatch_count, trace_parent)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, now()), $9,
 			        CASE WHEN $8::timestamptz > now() THEN $8 ELSE now() + $10::interval END,
-			        CASE WHEN $8::timestamptz > now() THEN 0 ELSE 1 END)
+			        CASE WHEN $8::timestamptz > now() THEN 0 ELSE 1 END, $11)
 			ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 			RETURNING *
 		), announcement AS (
 			INSERT INTO outbox (job_id) SELECT id FROM job WHERE run_at <= now()
 		)
 		SELECT `+jobColumns+` FROM job`,
-		n.TenantID, n.Type, payload, key, hash, n.Priority, n.MaxAttempts, n.RunAt, n.Timeout.Milliseconds(), resendAfter)
+		n.TenantID, n.Type, payload, key, hash, n.Priority, n.MaxAttempts, n.RunAt, n.Timeout.Milliseconds(), resendAfter, n.TraceParent)
 	if err == nil {
+		s.metrics.submitted.WithLabelValues(job.Type, "accepted").Inc()
 		return job, false, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -208,6 +208,7 @@ func (s *Store) Submit(ctx context.Context, n NewJob) (Job, bool, error) {
 	if err != nil {
 		return Job{}, false, fmt.Errorf("read original job: %w", err)
 	}
+	s.metrics.submitted.WithLabelValues(job.Type, "duplicate").Inc()
 	return job, true, nil
 }
 

@@ -17,6 +17,7 @@ func main() {
 		defer cancel()
 		var env app.Env
 		kafka := env.Kafka()
+		scaler := env.String("SCALER_LOGIN", "")
 		if err := env.Err(); err != nil {
 			return err
 		}
@@ -29,6 +30,11 @@ func main() {
 			return err
 		}
 		log.Info("schema is up to date")
+		if scaler != "" {
+			if err := store.GrantScaler(ctx, pool, scaler); err != nil {
+				return err
+			}
+		}
 		if err := queue.EnsureTopic(ctx, kafka); err != nil {
 			return err
 		}

@@ -1,0 +1,13 @@
+{{- if .Values.metrics.dashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "jobqueue.fullname" . }}-dashboard
+  labels:
+    {{- include "jobqueue.labels" (dict "root" $ "name" "metrics") | nindent 4 }}
+    # Grafana's sidecar loads every ConfigMap with this label.
+    grafana_dashboard: "1"
+data:
+  jobqueue.json: |-
+    {{- .Files.Get "files/dashboard.json" | nindent 4 }}
+{{- end }}

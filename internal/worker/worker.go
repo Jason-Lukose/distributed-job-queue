@@ -10,9 +10,14 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/tracing"
 )
 
 // Reasons a running handler is told to stop.
@@ -178,6 +183,12 @@ func (w *Worker) execute(job store.Job, leaseEnds time.Time) {
 	defer stop(nil)
 	ctx, cancel := context.WithTimeoutCause(stopCtx, job.Timeout, errTimeout)
 	defer cancel()
+	ctx, span := tracing.Start(ctx, job.TraceParent, "run "+job.Type, trace.SpanKindConsumer,
+		trace.WithAttributes(attribute.String("job.id", job.ID), attribute.Int64("job.fencing_token", job.FencingToken),
+			attribute.Int("job.attempt", int(job.AttemptCount))))
+	if id := span.SpanContext().TraceID(); id.IsValid() {
+		log = log.With("trace", id.String())
+	}
 
 	result := make(chan error, 1)
 	go func() { result <- w.call(ctx, job) }()
@@ -189,7 +200,7 @@ func (w *Worker) execute(job store.Job, leaseEnds time.Time) {
 	for {
 		select {
 		case err := <-result:
-			w.record(ctx, job, err, leaseEnds, log)
+			endSpan(span, w.record(ctx, job, err, leaseEnds, log))
 			return
 		case <-beat.C:
 			leaseEnds = w.beat(job, leaseEnds, stop, log)
@@ -202,11 +213,23 @@ func (w *Worker) execute(job store.Job, leaseEnds time.Time) {
 		case <-giveUp:
 			log.Error("handler ignored its stop signal", "reason", context.Cause(ctx))
 			// Give the job up now instead of holding its lease forever.
-			w.record(ctx, job, context.Cause(ctx), leaseEnds, log)
+			endSpan(span, w.record(ctx, job, context.Cause(ctx), leaseEnds, log))
 			<-result //nolint:errcheck // too late to record; this only holds the slot
 			return
 		}
 	}
+}
+
+const succeeded = "succeeded"
+
+// endSpan describes the attempt by its outcome only. The error's text may quote
+// the payload, which must not reach the traces.
+func endSpan(span trace.Span, outcome string) {
+	span.SetAttributes(attribute.String("job.outcome", outcome))
+	if outcome != succeeded {
+		span.SetStatus(codes.Error, outcome)
+	}
+	span.End()
 }
 
 // call runs the handler and turns a panic into an ordinary, retryable error.
@@ -247,18 +270,18 @@ func (w *Worker) beat(job store.Job, leaseEnds time.Time, stop context.CancelCau
 }
 
 // record writes the result, retrying database errors for as long as the lease
-// could still be valid.
-func (w *Worker) record(ctx context.Context, job store.Job, result error, leaseEnds time.Time, log *slog.Logger) {
+// could still be valid. It returns what became of the attempt.
+func (w *Worker) record(ctx context.Context, job store.Job, result error, leaseEnds time.Time, log *slog.Logger) string {
 	cause := context.Cause(ctx)
 	if errors.Is(cause, errLost) {
 		log.Warn("stopped: lease lost or job cancelled")
-		return
+		return "lease lost or job cancelled"
 	}
 	backoff := w.backoff(job.AttemptCount)
 	write := func(ctx context.Context) (string, error) {
 		switch {
 		case result == nil:
-			return "succeeded", w.store.Complete(ctx, job.ID, job.FencingToken)
+			return succeeded, w.store.Complete(ctx, job.ID, job.FencingToken)
 		case errors.Is(cause, errShutdown):
 			return "released", w.store.Release(ctx, job.ID, job.FencingToken)
 		case errors.Is(cause, errTimeout):
@@ -275,16 +298,16 @@ func (w *Worker) record(ctx context.Context, job store.Job, result error, leaseE
 		switch {
 		case err == nil:
 			log.Info("attempt finished", "outcome", outcome)
-			return
+			return outcome
 		case errors.Is(err, store.ErrStaleLease):
 			log.Warn("result rejected: lease no longer held")
-			return
+			return "rejected"
 		}
 		log.Warn("could not record result, will try again", "error", err)
 		select {
 		case <-recordCtx.Done():
 			log.Error("gave up recording; the job will run again when its lease expires")
-			return
+			return "not recorded"
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
