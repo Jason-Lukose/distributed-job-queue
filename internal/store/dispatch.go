@@ -19,22 +19,30 @@ const maxDoublings = 4
 
 // DispatchDue writes an outbox row for up to limit queued jobs that are due to
 // be announced: delayed jobs, retries, replays, reaped jobs, and jobs whose
-// earlier message seems lost. It returns how many it announced.
+// earlier message seems lost. It returns how many it handled.
+//
+// Held jobs are only put off again: a message could not start them, and would
+// delay those of other tenants. WakeHeld looks after them. They have a time at
+// all so that a version without WakeHeld would announce them.
 func (s *Store) DispatchDue(ctx context.Context, limit int) (int, error) {
 	tag, err := s.pool.Exec(ctx, `
 		WITH due AS (
-			SELECT id FROM jobs WHERE status = 'queued' AND dispatch_at <= now()
+			SELECT id, COALESCE(hold_rank > '-infinity', false) AS held
+			FROM jobs WHERE status = 'queued' AND dispatch_at <= now()
 				-- Repeats are pointless while the last announcement is unsent.
 				AND NOT EXISTS (SELECT 1 FROM outbox WHERE job_id = jobs.id)
 			ORDER BY dispatch_at LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		), announced AS (
 			UPDATE jobs j SET dispatch_count = dispatch_count + 1,
-				dispatch_at = clock_timestamp() + $2::interval * power(2, least(dispatch_count, $3))
+				dispatch_at = clock_timestamp()
+					+ $2::interval * power(2, CASE WHEN held THEN $3 ELSE least(dispatch_count, $3) END)
 			FROM due WHERE j.id = due.id
-			RETURNING j.id
+			RETURNING j.id, held
+		), sent AS (
+			INSERT INTO outbox (job_id) SELECT id FROM announced WHERE NOT held
 		)
-		INSERT INTO outbox (job_id) SELECT id FROM announced`, limit, resendAfter, maxDoublings)
+		SELECT FROM announced`, limit, resendAfter, maxDoublings)
 	if err != nil {
 		return 0, fmt.Errorf("dispatch due jobs: %w", err)
 	}

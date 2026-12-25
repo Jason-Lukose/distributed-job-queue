@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func tenant(id string) func(*NewJob)       { return func(j *NewJob) { j.TenantID = id } }
@@ -267,20 +269,87 @@ func TestWakeHeldFillsRaisedLimits(t *testing.T) {
 	}
 }
 
-// If waking failed altogether, or an older version is running again, a held
-// job must still be announced in the end.
-func TestHeldJobIsAnnouncedWithoutWaking(t *testing.T) {
+// Messages for held jobs would only delay other tenants. But the jobs must have
+// a time, or going back to an older version would strand them.
+func TestHeldJobsAreNotAnnouncedAgain(t *testing.T) {
 	t.Parallel()
 	s := limited(t, 1)
 	a, b := submit(t, s, newJob()).ID, submit(t, s, newJob()).ID
 	claim(t, s, a, b)
 	clearOutbox(t, s)
-	if n := dispatch(t, s); n != 0 {
-		t.Errorf("announced %d held jobs at once", n)
+	exec(t, s.pool, `UPDATE jobs SET dispatch_at = now() WHERE status = 'queued'`)
+	dispatch(t, s)
+	if o := outbox(t, s); len(o) != 0 {
+		t.Errorf("announced %v while the tenant was at its limit", o)
 	}
-	exec(t, s.pool, `UPDATE jobs SET dispatch_at = dispatch_at - $1::interval`, heldFor)
-	if n := dispatch(t, s); n != 1 {
-		t.Errorf("announced %d held jobs after %s, want 1", n, heldFor)
+	if n := column[float64](t, s, `SELECT extract(epoch FROM dispatch_at - now())::float8 FROM jobs WHERE id = '`+b+`'`)[0]; n < 900 || n > 960 {
+		t.Errorf("next look in %v s, want 16 minutes", n)
+	}
+}
+
+// Woken low jobs can be stuck behind other tenants' low jobs. The places they
+// were promised must not stay empty while this tenant has a high job.
+func TestStuckLowJobsDoNotBlockHigh(t *testing.T) {
+	t.Parallel()
+	s := limited(t, 2)
+	ctx := context.Background()
+	running := claim(t, s, submit(t, s, newJob()).ID, submit(t, s, newJob()).ID)
+	var lows []string
+	for range 4 {
+		lows = append(lows, submit(t, s, newJob(priority(1))).ID)
+	}
+	claim(t, s, lows...)
+	for _, j := range running {
+		wantErr(t, s.Complete(ctx, j.ID, j.FencingToken), nil)
+	}
+	clearOutbox(t, s) // two low jobs are on their way
+	high := submit(t, s, newJob(priority(3))).ID
+	if n := wakeHeld(t, s); n != 0 {
+		t.Fatalf("woke %d jobs at once; the low jobs have had no time to arrive", n)
+	}
+	exec(t, s.pool, `UPDATE jobs SET updated_at = updated_at - $1::interval WHERE hold_rank = '-infinity'`, promise)
+	wakeHeld(t, s)
+	wakeHeld(t, s)
+	if o := outbox(t, s); !slices.Equal(o, []string{high}) {
+		t.Fatalf("announced %v, want only the high job", o)
+	}
+	if len(claim(t, s, high)) != 1 {
+		t.Error("the high job did not start")
+	}
+	if n := len(claim(t, s, lows...)); n != 1 {
+		t.Errorf("%d low jobs started in the one place left", n)
+	}
+}
+
+// An older worker leaves the mark of a woken job when it claims it. If that job
+// then waits to be retried, it must not keep a place.
+func TestWaitingRetryKeepsNoPlace(t *testing.T) {
+	t.Parallel()
+	s := limited(t, 1)
+	a, b := submit(t, s, newJob()).ID, submit(t, s, newJob()).ID
+	exec(t, s.pool, `UPDATE jobs SET hold_rank = '-infinity', run_at = now() + interval '5 minutes' WHERE id = $1`, a)
+	exec(t, s.pool, `UPDATE jobs SET hold_rank = now() WHERE id = $1`, b)
+	if n := wakeHeld(t, s); n != 1 {
+		t.Errorf("woke %d jobs, want 1", n)
+	}
+}
+
+// Counting a submission does not wait for the disk. Storing the job must (rule
+// 1), also on the same connection.
+func TestRateLimitLeavesCommitsDurable(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	cfg := s.pool.Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	one := New(pool)
+	submit(t, one, newJob())
+	if got := column[string](t, one, `SHOW synchronous_commit`)[0]; got != "on" {
+		t.Errorf("synchronous_commit is %s after a submission", got)
 	}
 }
 

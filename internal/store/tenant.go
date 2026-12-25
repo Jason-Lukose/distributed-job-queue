@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -54,6 +55,18 @@ const holdRank = `(run_at + CASE priority WHEN 3 THEN interval '0' WHEN 2 THEN i
 // isHeld matches jobs that wait for a place, using the index jobs_held. A job
 // that was announced again has a place in prospect and does not count.
 const isHeld = `status = 'queued' AND hold_rank > '-infinity'`
+
+// isComing matches jobs that were woken and are on their way to a worker. One
+// that failed and waits to be retried is not.
+const isComing = `status = 'queued' AND hold_rank = '-infinity' AND run_at <= now()`
+
+// coming counts those of the tenant in room.
+const coming = `(SELECT count(*) FROM jobs WHERE tenant_id = room.tenant_id AND ` + isComing + `)`
+
+// promise is how long a woken job keeps its place from more urgent ones. If
+// there were no such time, those could take every place before a low job, whose
+// queue is slower, ever arrived.
+const promise = 5 * time.Second
 
 // wake announces the held jobs in a CTE named next, which must have locked them.
 var wake = fmt.Sprintf(`woken AS (
@@ -118,19 +131,29 @@ func (s *Store) WakeHeld(ctx context.Context, limit int) (int, error) {
 			FROM holding h WHERE h.tenant_id IS NOT NULL
 		), room AS (
 			SELECT h.tenant_id, COALESCE(t.max_running, $1)
-				- (SELECT count(*) FROM jobs WHERE tenant_id = h.tenant_id AND status = 'running')
-				-- Already announced, and on their way to a worker.
-				- (SELECT count(*) FROM jobs WHERE tenant_id = h.tenant_id AND status = 'queued'
-					AND hold_rank = '-infinity') AS places
+				- (SELECT count(*) FROM jobs WHERE tenant_id = h.tenant_id AND status = 'running') AS places
 			FROM holding h LEFT JOIN tenants t USING (tenant_id) WHERE h.tenant_id IS NOT NULL
-		), next AS (
+		), usual AS (
 			SELECT j.id FROM room CROSS JOIN LATERAL (
 				SELECT id FROM jobs WHERE tenant_id = room.tenant_id AND `+isHeld+` AND run_at <= now()
-				ORDER BY hold_rank LIMIT greatest(places, 0)
+				ORDER BY hold_rank LIMIT greatest(places - `+coming+`, 0)
 				FOR UPDATE SKIP LOCKED) j
-			LIMIT $2
+		), urgent AS (
+			-- The free places are promised to jobs that are still in a slow queue.
+			-- Those of lower priority must not keep more urgent jobs waiting. This
+			-- may announce more jobs than there are places; the claim holds the rest.
+			SELECT j.id FROM room CROSS JOIN (VALUES (2), (3)) p (priority) CROSS JOIN LATERAL (
+				SELECT id FROM jobs WHERE tenant_id = room.tenant_id AND `+isHeld+` AND run_at <= now()
+					AND priority = p.priority
+				ORDER BY hold_rank LIMIT greatest(places - `+coming+`
+					+ (SELECT count(*) FROM jobs WHERE tenant_id = room.tenant_id AND `+isComing+`
+						AND priority < p.priority AND updated_at < now() - $3::interval), 0)
+				FOR UPDATE SKIP LOCKED) j
+			WHERE places <= `+coming+`
+		), next AS (
+			SELECT id FROM (SELECT id FROM usual UNION ALL SELECT id FROM urgent) LIMIT $2
 		), `+wake+`
-		SELECT FROM woken`, s.limits.MaxRunning, limit)
+		SELECT FROM woken`, s.limits.MaxRunning, limit, promise)
 	if err != nil {
 		return 0, fmt.Errorf("wake held jobs: %w", err)
 	}

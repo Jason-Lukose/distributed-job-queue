@@ -219,7 +219,7 @@ func (s *Scheduler) wake(ctx context.Context) (int, error) {
 func (s *Scheduler) dispatch(ctx context.Context) (int, error) {
 	n, err := s.store.DispatchDue(ctx, batch)
 	if n > 0 {
-		s.log.Info("announced due jobs", "count", n)
+		s.log.Info("handled due jobs", "count", n)
 	}
 	return n, err
 }

@@ -131,6 +131,8 @@ func (c checker) priorities(ctx context.Context) error {
 		return errors.New("low jobs waited for every high one, so they were starved")
 	case passed < 3*low:
 		return errors.New("high jobs were not preferred")
+	case passed > high/2: // about 60 with shares of 6 to 1
+		return errors.New("low jobs got less than their share")
 	}
 	return nil
 }

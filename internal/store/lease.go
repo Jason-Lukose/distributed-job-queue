@@ -17,9 +17,8 @@ import (
 const holdsLease = `id = $1 AND status = 'running' AND fencing_token = $2
 	AND lease_expires_at > clock_timestamp()`
 
-// heldFor is how long a held job may wait before it is announced again without
-// having been woken. This only matters if waking failed, or after a return to a
-// version that does not know about held jobs.
+// heldFor is how soon a version that does not know about held jobs would
+// announce one, if the system went back to it. See DispatchDue.
 const heldFor = resendAfter << maxDoublings
 
 // Claim leases the named jobs to workerID and returns those it got. Jobs that

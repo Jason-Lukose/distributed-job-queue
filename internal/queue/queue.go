@@ -342,10 +342,13 @@ func (c *Consumer) report(l *lane, errs []kgo.FetchError) {
 
 func (c *Consumer) batch(records []*kgo.Record, used []*lane) Batch {
 	b := Batch{Done: func(ctx context.Context) error {
-		var errs []error
-		for _, l := range used {
-			errs = append(errs, l.commit(ctx))
+		// At the same time, so that a stop takes no longer when Kafka is down.
+		errs := make([]error, len(used))
+		var commits sync.WaitGroup
+		for i, l := range used {
+			commits.Go(func() { errs[i] = l.commit(ctx) })
 		}
+		commits.Wait()
 		return errors.Join(errs...)
 	}}
 	for _, r := range records {
