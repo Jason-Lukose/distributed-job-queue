@@ -1,0 +1,230 @@
+// Command check submits jobs to a running system, waits for them to finish,
+// and compares what was accepted with what happened.
+//
+//	check smoke        one job of each type must succeed
+//	check load -n 300  every accepted job must reach a final state
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+
+	pb "github.com/Jason-Lukose/distributed-job-queue/gen/jobqueue/v1"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/app"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/testserver"
+)
+
+type checker struct {
+	pb.JobQueueServiceClient
+	tenant   string
+	callback string // base URL of the test server
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "FAIL:", err)
+		os.Exit(1)
+	}
+	fmt.Println("PASS")
+}
+
+func run() error {
+	if len(os.Args) < 2 {
+		return errors.New("usage: check smoke | check load [-n jobs] [-wait duration] [-expect-crash]")
+	}
+	flags := flag.NewFlagSet("check", flag.ExitOnError)
+	n := flags.Int("n", 300, "jobs to submit")
+	wait := flags.Duration("wait", 90*time.Second, "how long to wait for jobs to finish")
+	crash := flags.Bool("expect-crash", false, "fail unless at least one lease expired")
+	_ = flags.Parse(os.Args[2:])
+	ctx, cancel := context.WithTimeout(context.Background(), *wait)
+	defer cancel()
+
+	var env app.Env
+	conn, err := grpc.NewClient(env.String("API_ADDR", "127.0.0.1:50051"),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	c := checker{
+		JobQueueServiceClient: pb.NewJobQueueServiceClient(conn),
+		// A new tenant per run keeps runs apart.
+		tenant:   fmt.Sprintf("check-%d", time.Now().UnixNano()),
+		callback: env.String("CALLBACK_URL", "http://127.0.0.1:8080"),
+	}
+	switch os.Args[1] {
+	case "smoke":
+		return c.smoke(ctx)
+	case "load":
+		return c.load(ctx, *n, *crash)
+	}
+	return fmt.Errorf("unknown check %q", os.Args[1])
+}
+
+func (c checker) smoke(ctx context.Context) error {
+	for _, j := range []struct{ kind, payload string }{
+		{"checksum", `{"seed":1,"size_bytes":1048576}`},
+		{"flaky", `{"seed":1,"fail_rate":0}`},
+		{"http_callback", fmt.Sprintf(`{"url":"%s/callback?fail_first=1","body":"{}"}`, c.callback)},
+	} {
+		id, err := c.submit(ctx, j.kind, j.payload, "smoke-"+j.kind)
+		if err != nil {
+			return fmt.Errorf("submit %s: %w", j.kind, err)
+		}
+		got, err := c.finish(ctx, id)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%-14s %s after %d attempt(s)\n", j.kind, got.Job.Status, len(got.Attempts))
+		if got.Job.Status != pb.JobStatus_JOB_STATUS_SUCCEEDED {
+			return fmt.Errorf("%s: %s", j.kind, got.Job.LastError)
+		}
+	}
+	return nil
+}
+
+// load submits a mix of jobs and accounts for every one that was accepted.
+func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
+	before, err := c.effects(ctx)
+	if err != nil {
+		return err
+	}
+	ids, err := c.submitMany(ctx, n)
+	if err != nil {
+		return err
+	}
+	fmt.Println("accepted:             ", len(ids))
+
+	var missing, unfinished, expired, callbacks int
+	final := map[pb.JobStatus]int{}
+	for _, id := range ids {
+		got, err := c.finish(ctx, id)
+		if status.Code(err) == codes.NotFound {
+			missing++
+			continue
+		}
+		if err != nil {
+			unfinished++
+			continue
+		}
+		final[got.Job.Status]++
+		if got.Job.Type == "http_callback" && got.Job.Status == pb.JobStatus_JOB_STATUS_SUCCEEDED {
+			callbacks++
+		}
+		for _, a := range got.Attempts {
+			if a.Outcome == "lease_expired" {
+				expired++
+			}
+		}
+	}
+	after, err := c.effects(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Println("succeeded:            ", final[pb.JobStatus_JOB_STATUS_SUCCEEDED])
+	fmt.Println("dead:                 ", final[pb.JobStatus_JOB_STATUS_DEAD])
+	fmt.Println("missing:              ", missing)
+	fmt.Println("unfinished:           ", unfinished)
+	fmt.Println("leases expired:       ", expired)
+	fmt.Printf("callbacks:             %d succeeded, %d effects, %d requests\n",
+		callbacks, after.Effects-before.Effects, after.Requests-before.Requests)
+	switch {
+	case missing+unfinished > 0:
+		return errors.New("accepted jobs were lost or did not finish")
+	case after.Effects-before.Effects < callbacks:
+		return errors.New("a callback was reported as succeeded but never arrived")
+	case expectCrash && expired == 0:
+		return errors.New("no lease expired, so the crash interrupted nothing and this run proves nothing")
+	}
+	return nil
+}
+
+func (c checker) submitMany(ctx context.Context, n int) ([]string, error) {
+	var (
+		mu    sync.Mutex
+		wg    sync.WaitGroup
+		ids   []string
+		first error
+	)
+	limit := make(chan struct{}, 16)
+	for i := range n {
+		limit <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-limit }()
+			kind, payload := "flaky", fmt.Sprintf(`{"seed":%d,"fail_rate":0.2,"duration_ms":300}`, i)
+			switch i % 3 {
+			case 1:
+				kind, payload = "checksum", fmt.Sprintf(`{"seed":%d,"size_bytes":33554432}`, i)
+			case 2:
+				kind, payload = "http_callback", fmt.Sprintf(`{"url":"%s/callback","body":"{}"}`, c.callback)
+			}
+			id, err := c.submit(ctx, kind, payload, fmt.Sprintf("load-%d", i))
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				first = errors.Join(first, err)
+				return
+			}
+			ids = append(ids, id)
+		})
+	}
+	wg.Wait()
+	return ids, first
+}
+
+func (c checker) submit(ctx context.Context, kind, payload, key string) (string, error) {
+	r, err := c.SubmitJob(ctx, &pb.SubmitJobRequest{
+		TenantId: c.tenant, Type: kind, Payload: []byte(payload), IdempotencyKey: key,
+	})
+	return r.GetJob().GetId(), err
+}
+
+// finish waits for a job to reach a final state.
+func (c checker) finish(ctx context.Context, id string) (*pb.GetJobResponse, error) {
+	for {
+		got, err := c.GetJob(ctx, &pb.GetJobRequest{TenantId: c.tenant, JobId: id})
+		if err != nil {
+			return nil, fmt.Errorf("get job %s: %w", id, err)
+		}
+		switch got.Job.Status {
+		case pb.JobStatus_JOB_STATUS_SUCCEEDED, pb.JobStatus_JOB_STATUS_DEAD, pb.JobStatus_JOB_STATUS_CANCELLED:
+			return got, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("job %s is still %s", id, got.Job.Status)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (c checker) effects(ctx context.Context) (testserver.Stats, error) {
+	var s testserver.Stats
+	// The final count is still wanted if the wait for jobs ran out of time.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.callback+"/stats", nil)
+	if err != nil {
+		return s, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return s, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return s, json.NewDecoder(resp.Body).Decode(&s)
+}

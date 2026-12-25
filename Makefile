@@ -66,3 +66,27 @@ secrets: ## Scan the Git history for secrets
 .PHONY: verify
 verify: ## Run everything CI runs, in parallel
 	$(MAKE) -j 5 check-generated lint vuln secrets test
+
+.PHONY: up
+up: ## Build and start the whole system (needs only Docker)
+	docker compose up --build --detach
+
+.PHONY: smoke
+smoke: ## Run one job of each type through the running system
+	docker compose run --build --rm check smoke
+
+.PHONY: down
+down: ## Stop the system and delete its local data
+	docker compose --profile tools down --volumes
+
+.PHONY: images
+images:
+	docker compose --profile tools build
+
+.PHONY: crash-check
+crash-check: images ## Kill the worker mid-job in three separate runs; no job may be lost
+	$(MAKE) -j 3 crash-run-1 crash-run-2 crash-run-3
+
+# Output is held and printed whole, so parallel runs do not mix.
+crash-run-%:
+	@out="$$(scripts/crash-check.sh $* 2>&1)"; code=$$?; printf '\n== crash run %s ==\n%s\n' "$*" "$$out"; exit $$code
