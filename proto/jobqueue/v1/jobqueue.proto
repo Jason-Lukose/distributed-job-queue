@@ -1,0 +1,139 @@
+syntax = "proto3";
+
+package jobqueue.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/Jason-Lukose/distributed-job-queue/gen/jobqueue/v1;jobqueuev1";
+
+// JobQueueService accepts background jobs and reports on them. Delivery is at
+// least once: a job may run more than once, so its effects must be repeatable.
+service JobQueueService {
+  // SubmitJob returns only after the job is committed to PostgreSQL.
+  rpc SubmitJob(SubmitJobRequest) returns (SubmitJobResponse);
+  // GetJob returns one job and its attempt history.
+  rpc GetJob(GetJobRequest) returns (GetJobResponse);
+  // ListJobs returns a tenant's jobs, newest first.
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse);
+  // CancelJob cancels a queued or running job at once. A running handler is
+  // stopped at its next heartbeat; effects it already had are not undone.
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
+  // RetryJob replays a dead job under the same ID with a fresh attempt budget.
+  rpc RetryJob(RetryJobRequest) returns (RetryJobResponse);
+}
+
+enum JobStatus {
+  JOB_STATUS_UNSPECIFIED = 0;
+  // Waiting to run. Includes delayed jobs and jobs waiting to be retried.
+  JOB_STATUS_QUEUED = 1;
+  JOB_STATUS_RUNNING = 2;
+  JOB_STATUS_SUCCEEDED = 3;
+  JOB_STATUS_DEAD = 4;
+  JOB_STATUS_CANCELLED = 5;
+}
+
+enum JobPriority {
+  // Treated as normal.
+  JOB_PRIORITY_UNSPECIFIED = 0;
+  JOB_PRIORITY_LOW = 1;
+  JOB_PRIORITY_NORMAL = 2;
+  JOB_PRIORITY_HIGH = 3;
+}
+
+message Job {
+  string id = 1;
+  string tenant_id = 2;
+  string type = 3;
+  bytes payload = 4;
+  JobPriority priority = 5;
+  JobStatus status = 6;
+  // Attempts used from the current budget. Reset when the job is replayed.
+  int32 attempt_count = 7;
+  int32 max_attempts = 8;
+  google.protobuf.Timestamp run_at = 9;
+  google.protobuf.Duration timeout = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+  // Set once the job is succeeded, dead, or cancelled.
+  google.protobuf.Timestamp finished_at = 13;
+  string last_error = 14;
+}
+
+message JobAttempt {
+  // Increases on every claim of the job and never resets.
+  int64 fencing_token = 1;
+  string worker_id = 2;
+  // One of: running, succeeded, retryable_error, permanent_error,
+  // lease_expired, released, cancelled.
+  string outcome = 3;
+  string error = 4;
+  google.protobuf.Timestamp started_at = 5;
+  google.protobuf.Timestamp finished_at = 6;
+}
+
+message SubmitJobRequest {
+  string tenant_id = 1;
+  string type = 2;
+  // At most 262,144 bytes. The queue does not interpret it.
+  bytes payload = 3;
+  // Optional. Repeating a key with the same type and payload returns the
+  // original job; with a different type or payload it is an error.
+  string idempotency_key = 4;
+  JobPriority priority = 5;
+  // Optional. Zero uses the server default.
+  int32 max_attempts = 6;
+  // Optional. Unset runs the job as soon as possible.
+  google.protobuf.Timestamp run_at = 7;
+  // Optional. The longest one attempt may run. Unset uses the server default.
+  google.protobuf.Duration timeout = 8;
+}
+
+message SubmitJobResponse {
+  Job job = 1;
+  // True if this request matched a job that already existed.
+  bool deduplicated = 2;
+}
+
+message GetJobRequest {
+  string tenant_id = 1;
+  string job_id = 2;
+}
+
+message GetJobResponse {
+  Job job = 1;
+  repeated JobAttempt attempts = 2;
+}
+
+message ListJobsRequest {
+  string tenant_id = 1;
+  // Optional. Unspecified returns every status.
+  JobStatus status = 2;
+  // Optional. Zero uses 50; the maximum is 200.
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message ListJobsResponse {
+  // Payloads are omitted; use GetJob to read one.
+  repeated Job jobs = 1;
+  string next_page_token = 2;
+}
+
+message CancelJobRequest {
+  string tenant_id = 1;
+  string job_id = 2;
+}
+
+message CancelJobResponse {
+  Job job = 1;
+}
+
+message RetryJobRequest {
+  string tenant_id = 1;
+  string job_id = 2;
+}
+
+message RetryJobResponse {
+  Job job = 1;
+}
