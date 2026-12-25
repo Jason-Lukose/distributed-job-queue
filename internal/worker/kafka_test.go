@@ -32,7 +32,11 @@ func announce(t *testing.T, cfg queue.Config, ids ...string) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	if err := p.Send(context.Background(), ids); err != nil {
+	messages := make([]queue.Message, len(ids))
+	for i, id := range ids {
+		messages[i] = queue.Message{JobID: id, Priority: queue.Normal}
+	}
+	if err := p.Send(context.Background(), messages); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -44,6 +44,7 @@ func (s *Store) DispatchDue(ctx context.Context, limit int) (int, error) {
 // Announcement tells workers that a job may be ready.
 type Announcement struct {
 	JobID       string
+	Priority    int16
 	TraceParent string
 }
 
@@ -57,7 +58,7 @@ func (s *Store) PublishOutbox(ctx context.Context, limit int, send func(context.
 	var sent int
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT o.id, o.job_id::text, j.trace_parent FROM outbox o JOIN jobs j ON j.id = o.job_id
+			SELECT o.id, o.job_id::text, j.priority, j.trace_parent FROM outbox o JOIN jobs j ON j.id = o.job_id
 			ORDER BY o.id LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, limit)
 		if err != nil {
 			return err
@@ -66,7 +67,7 @@ func (s *Store) PublishOutbox(ctx context.Context, limit int, send func(context.
 		var batch []Announcement
 		var id int64
 		var a Announcement
-		if _, err := pgx.ForEachRow(rows, []any{&id, &a.JobID, &a.TraceParent}, func() error {
+		if _, err := pgx.ForEachRow(rows, []any{&id, &a.JobID, &a.Priority, &a.TraceParent}, func() error {
 			ids, batch = append(ids, id), append(batch, a)
 			return nil
 		}); err != nil {
