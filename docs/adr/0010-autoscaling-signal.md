@@ -16,7 +16,9 @@ Option 3, using KEDA. The target is one worker for every eight jobs, which is ho
 
 Option 1 misses jobs that wait on a network. Option 2 would remove workers in the middle of their jobs. Those jobs would be handed back and run again, so nothing would be lost, but work would be repeated. Option 4 would make scaling depend on the monitoring system.
 
-If either number cannot be read, Kubernetes keeps the current number of workers.
+If either number cannot be read, Kubernetes keeps the current number of workers. This was [tested](../results/2026-12-25-m3-kubernetes.md) for PostgreSQL, not for Kafka.
 
 ## Downside accepted
+Kubernetes does not know which workers are busy. When the number falls, it may remove one in the middle of a job. The job keeps its attempt but starts again.
+
 KEDA needs a login to the jobs database. It has its own, which can read one column, `status`, and nothing else. Twelve workers is the limit, because the Kafka topic has twelve partitions and each belongs to one worker.

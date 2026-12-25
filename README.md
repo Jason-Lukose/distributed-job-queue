@@ -46,7 +46,7 @@ make k8s-smoke
 
 | Check | What it proves |
 |---|---|
-| `make k8s-scale-check` | A burst of jobs adds workers, running jobs keep them, and then the number falls back. No attempt is wasted. |
+| `make k8s-scale-check` | A burst of jobs adds workers, running jobs keep them, and then the number falls back. No job loses an attempt. |
 | `make k8s-alert-check` | With the workers stopped, and after a job dies, the right alerts reach Alertmanager. |
 | `make k8s-upgrade-check` | Every pod is replaced and a node is drained while jobs arrive. No job is lost. |
 

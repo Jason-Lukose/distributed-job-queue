@@ -23,7 +23,7 @@ Known issues:
 - Everything CI runs: `make verify`; it must pass before every commit
 - Failure check: `make failure-check` (five kinds of failure, three runs each; about eight minutes)
 - Kubernetes: `make k8s-up`, `make k8s-smoke`, `make k8s-open` (dashboard and traces), `make k8s-down`
-- Kubernetes checks: `make k8s-scale-check`, `make k8s-alert-check`, `make k8s-upgrade-check` (about three minutes each; one at a time)
+- Kubernetes checks: `make k8s-scale-check`, `make k8s-alert-check`, `make k8s-upgrade-check` (two to five minutes each; one at a time)
 - After editing `.proto` files: `make generate`
 - Benchmark: Milestone 4
 - Tear down: `make down` (also deletes local data)
@@ -102,3 +102,5 @@ Never write an estimate here. No performance figures yet.
 |---|---|---|---|
 | Accepted jobs lost when the only worker is killed (3 runs of 300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m1-crash-check.md) |
 | Accepted jobs lost across 15 failure checks: workers, Kafka, Kafka's data, lead scheduler, publisher (6,300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m2-failure-check.md) |
+| Accepted jobs lost while every pod was replaced and a node drained (3,000 jobs, one run) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-m3-kubernetes.md) |
+| Accepted jobs lost when the 15 failure checks were repeated after Milestone 3 (6,300 jobs) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-m3-kubernetes.md) |

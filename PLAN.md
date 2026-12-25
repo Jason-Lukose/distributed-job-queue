@@ -1,6 +1,6 @@
 # Plan: Milestone 3, Kubernetes
 
-**Status:** approved 2026-12-24, in progress.
+**Status:** built; waiting for review and merge. [Results](docs/results/2026-12-25-m3-kubernetes.md).
 
 **Goal:** one command installs the whole system on a local Kubernetes cluster, where workers scale with the work, and dashboards, traces, and alerts show what it is doing. This completes the MVP.
 
