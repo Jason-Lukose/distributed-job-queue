@@ -7,13 +7,13 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 1 (correct on one machine), built; waiting for Jason's review and the design quiz
-Done: tasks 1.1 to 1.14; acceptance checks passed from a fresh clone
-Next: Milestone 2 (outbox, Kafka, multiple workers, reaper and scheduler services), only after approval
+Milestone: 2 (distributed), planning
+Done: Milestone 1, merged 2026-12-24; acceptance checks passed from a fresh clone
+Next: approval of `PLAN.md`, then task 2.1. The Milestone 1 design quiz is still owed
 Known issues:
 - Stale results are counted in memory only until metrics arrive (Q-26)
 - Priority is stored but does not affect order yet (Q-16)
-- To settle in Milestone 2: Kafka lag will not include running jobs, because offsets are committed at claim time
+- For Milestone 3: Kafka lag will not include running jobs, because offsets are committed at claim time
 
 ## Commands
 
