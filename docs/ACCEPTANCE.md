@@ -5,7 +5,7 @@ Each requirement and the check that proves it. `make verify` runs every Go test 
 | ID | Requirement | Proof |
 |---|---|---|
 | Rule 1 | Success is returned only after commit | `api: TestDatabaseOutageIsNeverFalseSuccess`; `make crash-check` finds every accepted ID |
-| Rule 2 | Every accepted job reaches a final state | `store: TestReapCountsAttemptsUntilDead`; `worker: TestReapsCrashedWorkersJob`; `make crash-check` |
+| Rule 2 | Every accepted job reaches a final state | `store: TestReapCountsAttemptsUntilDead`; `worker: TestReapsCrashedWorkersJob`, `TestSlowClaimReplyIsNotDropped`; `make crash-check` |
 | Rule 3 | A worker without its lease cannot record a result | `store: TestFencingRejectsWorkerAfterReclaim`, `TestFencingRejectsExpiredLeaseBeforeReap`, `TestFencingRejectsLeaseThatExpiresWhileWaiting`; `worker: TestOutageLongerThanLeaseStopsHandler` |
 | Rule 4 | Delivery is at least once; handlers are safe to repeat | `handlers: TestHTTPCallbackRepeatedKeyHasOneEffect` |
 | Q-01 | Five gRPC methods | `api: TestJobLifecycle`, `TestListPaging` |
