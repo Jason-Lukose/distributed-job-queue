@@ -1,0 +1,16 @@
+# Local planning document: never publish
+PROJECT_REQUIREMENTS.md
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Build and test output
+/bin/
+*.test
+*.out
+
+# Local tooling
+.claude/settings.local.json
+.DS_Store
