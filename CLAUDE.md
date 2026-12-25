@@ -108,3 +108,4 @@ Never write an estimate here. No performance figures yet.
 | Accepted jobs lost across 15 failure checks: workers, Kafka, Kafka's data, lead scheduler, publisher (6,300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m2-failure-check.md) |
 | Accepted jobs lost while every pod was replaced and a node drained (3,000 jobs, one run) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-m3-kubernetes.md) |
 | Accepted jobs lost when the 15 failure checks were repeated after Milestone 3 (6,300 jobs) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-m3-kubernetes.md) |
+| Accepted jobs lost when the 15 failure checks were repeated with priorities and tenant limits (6,300 jobs) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-priorities-and-limits.md) |
