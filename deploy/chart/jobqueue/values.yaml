@@ -12,9 +12,16 @@ database:
 
 kafka:
   brokers: kafka:9092
+  # Names for normal priority; the others add .high and .low to both.
   topic: jobs.ready
   group: workers
   replication: 1
+
+# Limits for each tenant without values of its own in the `tenants` table. 0
+# means no limit.
+tenants:
+  maxRunning: 48 # half of what 12 workers run at once
+  submitRate: 100 # per second; a quiet tenant may send two seconds' worth at once
 
 image:
   # Put a registry path with a trailing slash here, such as ghcr.io/me/
@@ -82,7 +89,7 @@ worker:
     # Needs KEDA, which then owns the number of workers instead of `replicas`.
     enabled: false
     minReplicas: 2
-    # Kafka gives each partition to one worker, and the topic has 12.
+    # Kafka gives each partition to one worker, and each topic has 12.
     maxReplicas: 12
     scaleDownDelaySeconds: 120
     # KEDA counts running jobs with its own login. Create the login and its

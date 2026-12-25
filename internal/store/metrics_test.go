@@ -87,7 +87,7 @@ func TestEveryRequiredMetricIsExported(t *testing.T) {
 		"jobqueue_jobs_retried_total":                  1, // a release is not a retry
 		"jobqueue_jobs_dead_total":                     1,
 		"jobqueue_stale_results_total":                 1,
-		"jobqueue_job_wait_seconds":                    4,
+		"jobqueue_job_wait_seconds normal":             4,
 		"jobqueue_attempt_run_seconds succeeded":       1,
 		"jobqueue_attempt_run_seconds retryable_error": 1,
 		"jobqueue_attempt_run_seconds released":        1,

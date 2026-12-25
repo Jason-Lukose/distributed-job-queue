@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/tracing"
 )
 
@@ -65,16 +66,24 @@ func (e *Env) String(name, def string) string {
 }
 
 // Int returns a whole number of at least one.
-func (e *Env) Int(name string, def int32) int32 {
+func (e *Env) Int(name string, def int32) int32 { return e.whole(name, def, 1) }
+
+func (e *Env) whole(name string, def, least int32) int32 {
 	v := os.Getenv(name)
 	if v == "" {
 		return def
 	}
 	n, err := strconv.ParseInt(v, 10, 32)
-	if err != nil || n < 1 {
-		e.errs = append(e.errs, fmt.Errorf("%s must be a positive whole number", name))
+	if err != nil || n < int64(least) {
+		e.errs = append(e.errs, fmt.Errorf("%s must be a whole number of at least %d", name, least))
 	}
 	return int32(n)
+}
+
+// Limits returns the limits for tenants that have none of their own. Zero turns
+// one off.
+func (e *Env) Limits() store.Limits {
+	return store.Limits{MaxRunning: e.whole("TENANT_MAX_RUNNING", 48, 0), SubmitRate: e.whole("TENANT_SUBMIT_RATE", 100, 0)}
 }
 
 // Duration returns a time such as "30s".

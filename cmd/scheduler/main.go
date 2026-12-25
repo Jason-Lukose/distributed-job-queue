@@ -22,6 +22,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		Elect: env.Duration("SCHEDULER_ELECT", 2*time.Second),
 	}
 	opsAddr := env.OpsAddr()
+	limits := env.Limits()
 	if err := env.Err(); err != nil {
 		return err
 	}
@@ -35,7 +36,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	defer pool.Close()
 	log.Info("started")
-	jobs := store.New(pool)
+	jobs := store.New(pool).WithLimits(limits)
 	jobs.ReportTypes(handlers.Types()...)
 	s := scheduler.New(cfg, pool, jobs, log)
 	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(jobs, s), s.Health)

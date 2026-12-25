@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["database", "kafka", "image", "otel", "probes", "metrics", "api", "publisher", "scheduler", "worker", "migrate"],
+  "required": ["database", "kafka", "tenants", "image", "otel", "probes", "metrics", "api", "publisher", "scheduler", "worker", "migrate"],
   "properties": {
     "global": {"type": "object"},
     "database": {
@@ -28,6 +28,15 @@
         "topic": {"$ref": "#/definitions/text"},
         "group": {"$ref": "#/definitions/text"},
         "replication": {"type": "integer", "minimum": 1}
+      }
+    },
+    "tenants": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxRunning", "submitRate"],
+      "properties": {
+        "maxRunning": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "submitRate": {"type": "integer", "minimum": 0, "maximum": 1000000}
       }
     },
     "image": {

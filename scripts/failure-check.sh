@@ -31,11 +31,12 @@ until_true() {
   die "timed out waiting for $1"
 }
 
-# The scheduler that holds the lock, as a container ID.
+# The scheduler that holds the lock, as a container ID. Workers hold advisory
+# locks too, but theirs have two keys, which PostgreSQL shows as objsubid 2.
 leader() {
   local ip
   ip="$(sql "SELECT host(client_addr) FROM pg_stat_activity JOIN pg_locks USING (pid)
-             WHERE locktype = 'advisory' AND granted LIMIT 1")"
+             WHERE locktype = 'advisory' AND objsubid = 1 AND granted LIMIT 1")"
   [[ -n "$ip" ]] || return 0
   compose ps -q scheduler | xargs docker inspect --format \
     '{{.Id}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' | awk -v ip="$ip" '$2 == ip { print $1 }'

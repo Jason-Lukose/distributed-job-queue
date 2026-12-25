@@ -357,6 +357,18 @@ func TestAnnouncesDelayedJobWhenDue(t *testing.T) {
 }
 
 // With a tick this long only the first one runs, so it must clear every batch.
+// The limit is raised, or a job is held just as the tenant's last one ends:
+// then nothing but the scheduler will start it.
+func TestMissedHeldJobIsFound(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	id := e.submit(t, nil)
+	e.exec(t, `DELETE FROM outbox`)
+	e.exec(t, `UPDATE jobs SET hold_rank = now(), dispatch_at = now() + interval '1 hour' WHERE id = $1`, id)
+	e.start(t, Config{Tick: tick, Elect: elect})
+	e.waitAnnounced(t, id)
+}
+
 func TestDrainsBacklogInOneTick(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -416,7 +428,7 @@ func TestOnlyLeaderReportsQueue(t *testing.T) {
 	e.exec(t, `UPDATE jobs SET run_at = now() - interval '90 seconds' WHERE run_at <= now()`)
 	cfg := Config{Tick: tick, Elect: elect}
 	a := e.start(t, cfg)
-	eventually(t, "the leader to report", func() bool { return testutil.CollectAndCount(a.s) == 5 })
+	eventually(t, "the leader to report", func() bool { return testutil.CollectAndCount(a.s) == 6 })
 	q := a.s.queue.Load()
 	if q.Waiting != 1 || q.Delayed != 1 || q.Running != 0 || q.OldestWaiting < 90*time.Second || q.OldestWaiting > 3*time.Minute {
 		t.Errorf("queue = %+v", *q)
@@ -424,8 +436,8 @@ func TestOnlyLeaderReportsQueue(t *testing.T) {
 	// Numbers from a leader that can no longer measure must not look current.
 	old := New(cfg, e.pool, e.store, slog.New(slog.DiscardHandler))
 	old.queue.Store(&measurement{q.QueueStats, time.Now().Add(-maxAge + 5*time.Second)})
-	if n := testutil.CollectAndCount(old); n != 5 {
-		t.Errorf("a slow measurement hid the last one: %d numbers, want 5", n)
+	if n := testutil.CollectAndCount(old); n != 6 {
+		t.Errorf("a slow measurement hid the last one: %d numbers, want 6", n)
 	}
 	old.queue.Store(&measurement{q.QueueStats, time.Now().Add(-maxAge - time.Second)})
 	if n := testutil.CollectAndCount(old); n != 0 {
@@ -437,7 +449,7 @@ func TestOnlyLeaderReportsQueue(t *testing.T) {
 		t.Errorf("a follower reports %d numbers", n)
 	}
 	a.stop()
-	eventually(t, "the new leader to report", func() bool { return testutil.CollectAndCount(b.s) == 5 })
+	eventually(t, "the new leader to report", func() bool { return testutil.CollectAndCount(b.s) == 6 })
 	if n := testutil.CollectAndCount(a.s); n != 0 {
 		t.Errorf("the old leader still reports %d numbers", n)
 	}

@@ -7,6 +7,11 @@ x-db: &db
   PGSSLMODE: disable
   PGPASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
 
+# Every tenant's limits, unless it has its own in the tenants table.
+x-limits: &limits
+  TENANT_MAX_RUNNING: ${TENANT_MAX_RUNNING:-48}
+  TENANT_SUBMIT_RATE: ${TENANT_SUBMIT_RATE:-100}
+
 x-kafka: &kafka
   KAFKA_BROKERS: kafka:9092
 
@@ -48,7 +53,7 @@ services:
       timeout: 3s
       retries: 60
 
-  # Prepares the database schema and the Kafka topic, then exits.
+  # Prepares the database schema and the Kafka topics, then exits.
   migrate:
     image: jobqueue-migrate:local
     build: { context: ., target: migrate }
@@ -61,7 +66,7 @@ services:
     image: jobqueue-api:local
     build: { context: ., target: api }
     environment:
-      <<: *db
+      <<: [*db, *limits]
       LISTEN_ADDR: ":50051"
     # Reachable from this machine only: there is no authentication yet.
     ports: ["127.0.0.1:${API_PORT-50051}:50051"]
@@ -82,7 +87,7 @@ services:
   scheduler:
     image: jobqueue-scheduler:local
     build: { context: ., target: scheduler }
-    environment: *db
+    environment: { <<: [*db, *limits] }
     deploy: { replicas: 2 }
     restart: unless-stopped
     depends_on:
@@ -92,7 +97,7 @@ services:
     image: jobqueue-worker:local
     build: { context: ., target: worker }
     environment:
-      <<: [*db, *kafka]
+      <<: [*db, *kafka, *limits]
       CALLBACK_ALLOWLIST: testserver:8080
       WORKER_LEASE: ${WORKER_LEASE:-30s}
       WORKER_HEARTBEAT: ${WORKER_HEARTBEAT:-10s}

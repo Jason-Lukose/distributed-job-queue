@@ -47,6 +47,10 @@ spec:
             {{- if has $name (list "publisher" "worker") }}
             {{- include "jobqueue.kafkaEnv" $ | nindent 12 }}
             {{- end }}
+            {{- if ne $name "publisher" }}
+            - {name: TENANT_MAX_RUNNING, value: {{ $.Values.tenants.maxRunning | quote }}}
+            - {name: TENANT_SUBMIT_RATE, value: {{ $.Values.tenants.submitRate | quote }}}
+            {{- end }}
             - {name: OPS_ADDR, value: ":{{ $.Values.metrics.port }}"}
             {{- if eq $name "api" }}
             - {name: LISTEN_ADDR, value: ":{{ $svc.port }}"}

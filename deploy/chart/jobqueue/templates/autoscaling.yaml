@@ -20,7 +20,7 @@ spec:
   pollingInterval: 10
   advanced:
     scalingModifiers:
-      formula: waiting + running
+      formula: high + normal + low + running
       target: {{ .concurrency | quote }}
       metricType: AverageValue
     horizontalPodAutoscalerConfig:
@@ -31,17 +31,23 @@ spec:
           stabilizationWindowSeconds: {{ .autoscaling.scaleDownDelaySeconds }}
           policies: [{type: Percent, value: 50, periodSeconds: 15}]
   triggers:
+    {{- $concurrency := .concurrency }}
+    # One for each priority; see internal/queue. Jobs held by a tenant's limit
+    # are in none of them, and more workers would not help those.
+    {{- range $lane := list "high" "normal" "low" }}
+    {{- $suffix := ternary "" (printf ".%s" $lane) (eq $lane "normal") }}
     - type: kafka
-      name: waiting
+      name: {{ $lane }}
       metadata:
         bootstrapServers: {{ $.Values.kafka.brokers | quote }}
-        consumerGroup: {{ $.Values.kafka.group | quote }}
-        topic: {{ $.Values.kafka.topic | quote }}
-        lagThreshold: {{ .concurrency | quote }}
+        consumerGroup: {{ print $.Values.kafka.group $suffix | quote }}
+        topic: {{ print $.Values.kafka.topic $suffix | quote }}
+        lagThreshold: {{ $concurrency | quote }}
         # As the workers do. KEDA's default, latest, would hide waiting jobs
         # from a group that has not committed yet.
         offsetResetPolicy: earliest
         version: 3.6.0
+    {{- end }}
     - type: postgresql
       name: running
       metadata:
