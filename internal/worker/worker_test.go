@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testdb"
@@ -26,11 +28,17 @@ func testConfig() Config {
 
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
+	s, _ := newStoreAndPool(t)
+	return s
+}
+
+func newStoreAndPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
+	t.Helper()
 	pool := testdb.New(t)
 	if err := store.Migrate(context.Background(), pool); err != nil {
 		t.Fatal(err)
 	}
-	return store.New(pool)
+	return store.New(pool), pool
 }
 
 // start runs a worker whose only handler is h. The returned function begins a
@@ -250,5 +258,73 @@ func TestBackoffGrowsAndIsCapped(t *testing.T) {
 		if longest > limit+time.Millisecond || longest < limit*9/10 {
 			t.Errorf("attempt %d: longest wait %s, want close to %s", attempt, longest, limit)
 		}
+	}
+}
+
+func TestStuckHandlerKeepsItsSlot(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	cfg := testConfig()
+	cfg.Concurrency = 1
+	stuck := submit(t, s, 1, 100*time.Millisecond)
+	waiting := submit(t, s, 1, time.Minute)
+	unblock := make(chan struct{})
+	start(t, s, cfg, func(_ context.Context, job store.Job) error {
+		if job.ID == stuck {
+			<-unblock
+		}
+		return nil
+	})
+	release := sync.OnceFunc(func() { close(unblock) })
+	t.Cleanup(release)
+	waitStatus(t, s, stuck, store.StatusDead)
+	time.Sleep(300 * time.Millisecond) // many polls, in which nothing may start
+	if got := get(t, s, waiting).Status; got != store.StatusQueued {
+		t.Errorf("second job is %s while the only slot is stuck", got)
+	}
+	release()
+	waitStatus(t, s, waiting, store.StatusSucceeded)
+}
+
+func TestOutageLongerThanLeaseStopsHandler(t *testing.T) {
+	t.Parallel()
+	s, pool := newStoreAndPool(t)
+	cfg := testConfig()
+	cfg.Lease = time.Second
+	id := submit(t, s, 1, time.Minute)
+	stopped := make(chan error, 1)
+	start(t, s, cfg, func(ctx context.Context, _ store.Job) error {
+		<-ctx.Done()
+		stopped <- context.Cause(ctx)
+		return ctx.Err()
+	})
+	waitStatus(t, s, id, store.StatusRunning)
+	restore := testdb.Cut(t, pool)
+	defer restore()
+	select {
+	case cause := <-stopped:
+		if !errors.Is(cause, errLost) {
+			t.Errorf("handler stopped because %v", cause)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("handler kept running after its lease must have expired")
+	}
+}
+
+func TestResultIsRecordedAfterShortOutage(t *testing.T) {
+	t.Parallel()
+	s, pool := newStoreAndPool(t)
+	cfg := testConfig()
+	cfg.Lease = 15 * time.Second
+	id := submit(t, s, 1, time.Minute)
+	finish := make(chan struct{})
+	start(t, s, cfg, func(context.Context, store.Job) error { <-finish; return nil })
+	waitStatus(t, s, id, store.StatusRunning)
+	restore := testdb.Cut(t, pool)
+	close(finish)
+	time.Sleep(500 * time.Millisecond)
+	restore()
+	if job := waitStatus(t, s, id, store.StatusSucceeded); job.FencingToken != 1 {
+		t.Errorf("job was claimed %d times, want once", job.FencingToken)
 	}
 }
