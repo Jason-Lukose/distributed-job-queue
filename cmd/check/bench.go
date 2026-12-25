@@ -97,7 +97,7 @@ func (c checker) steady(ctx context.Context, pool *pgxpool.Pool, rate int, lengt
 	ended := time.Now()
 	for {
 		var left bool
-		err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE status = 'queued')
+		err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE (CASE WHEN status = 'queued' THEN dispatch_at END) <= 'infinity')
 			OR EXISTS (SELECT 1 FROM jobs WHERE status = 'running')`).Scan(&left)
 		if err != nil || !left {
 			r.drained = time.Since(ended)

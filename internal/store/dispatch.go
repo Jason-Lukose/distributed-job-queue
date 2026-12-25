@@ -17,6 +17,12 @@ const resendAfter = time.Minute
 // if Kafka loses a long backlog.
 const maxDoublings = 4
 
+// nextLook is when the scheduler should look at a job again, and NULL unless it
+// is queued. It must match the index jobs_next_look exactly, and be compared with
+// a time: PostgreSQL expects IS NOT NULL to match most rows and skips the index. Only queries that
+// are meant to read the whole queue should use it; see migration 00007.
+const nextLook = `(CASE WHEN status = 'queued' THEN dispatch_at END)`
+
 // DispatchDue writes an outbox row for up to limit queued jobs that are due to
 // be announced: delayed jobs, retries, replays, reaped jobs, and jobs whose
 // earlier message seems lost. It returns how many it handled.
@@ -28,10 +34,10 @@ func (s *Store) DispatchDue(ctx context.Context, limit int) (int, error) {
 	tag, err := s.pool.Exec(ctx, `
 		WITH due AS (
 			SELECT id, COALESCE(hold_rank > '-infinity', false) AS held
-			FROM jobs WHERE status = 'queued' AND dispatch_at <= now()
+			FROM jobs WHERE `+nextLook+` <= now()
 				-- Repeats are pointless while the last announcement is unsent.
 				AND NOT EXISTS (SELECT 1 FROM outbox WHERE job_id = jobs.id)
-			ORDER BY dispatch_at LIMIT $1
+			ORDER BY `+nextLook+` LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		), announced AS (
 			UPDATE jobs j SET dispatch_count = dispatch_count + 1,
