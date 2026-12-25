@@ -9,10 +9,13 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 )
 
 // Main runs a service until it returns or receives SIGINT or SIGTERM.
@@ -36,6 +39,9 @@ func OpenDB(ctx context.Context, maxConns int32) (*pgxpool.Pool, error) {
 		return nil, errors.New("invalid PG* environment variables")
 	}
 	cfg.MaxConns = maxConns
+	// If a program vanishes in the middle of a transaction, its row locks must
+	// not outlive it for long. No transaction here is quiet for this long.
+	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "60s"
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
@@ -77,4 +83,15 @@ func (e *Env) Duration(name string, def time.Duration) time.Duration {
 		e.errs = append(e.errs, fmt.Errorf("%s must be a duration such as 30s", name))
 	}
 	return d
+}
+
+// Kafka returns the broker, topic, and group settings.
+func (e *Env) Kafka() queue.Config {
+	return queue.Config{
+		Brokers: strings.Split(e.String("KAFKA_BROKERS", "127.0.0.1:9092"), ","),
+		Topic:   e.String("KAFKA_TOPIC", "jobs.ready"),
+		Group:   e.String("KAFKA_GROUP", "workers"),
+
+		Replicas: int16(min(e.Int("KAFKA_REPLICATION", 1), 100)), //nolint:gosec // bounded
+	}
 }

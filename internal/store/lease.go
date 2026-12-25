@@ -17,17 +17,17 @@ import (
 const holdsLease = `id = $1 AND status = 'running' AND fencing_token = $2
 	AND lease_expires_at > clock_timestamp()`
 
-// Claim leases up to limit due jobs to workerID. Each claim uses an attempt
-// and raises the job's fencing token.
-//
-// SKIP LOCKED makes simultaneous claimers pass over each other's rows instead
-// of queueing behind them, so no job is handed to two of them.
-func (s *Store) Claim(ctx context.Context, workerID string, lease time.Duration, limit int) ([]Job, error) {
+// Claim leases the named jobs to workerID and returns those it got. Jobs that
+// are not due, or that someone else has already claimed, finished, or
+// cancelled, are left out, which is what makes a repeated message harmless.
+// Each claim uses an attempt and raises the job's fencing token.
+func (s *Store) Claim(ctx context.Context, workerID string, lease time.Duration, ids []string) ([]Job, error) {
+	// Locking in ID order means two workers claiming overlapping sets cannot
+	// each hold a row the other needs.
 	rows, err := s.pool.Query(ctx, `
 		WITH due AS (
-			SELECT id FROM jobs WHERE status = 'queued' AND run_at <= now()
-			ORDER BY run_at, id LIMIT $3
-			FOR UPDATE SKIP LOCKED
+			SELECT id FROM jobs WHERE id = ANY($3::uuid[]) AND status = 'queued' AND run_at <= now()
+			ORDER BY id FOR UPDATE
 		), claimed AS (
 			UPDATE jobs j SET status = 'running', attempt_count = attempt_count + 1,
 				fencing_token = fencing_token + 1, lease_owner = $1,
@@ -38,7 +38,7 @@ func (s *Store) Claim(ctx context.Context, workerID string, lease time.Duration,
 			INSERT INTO job_attempts (job_id, fencing_token, worker_id)
 			SELECT id, fencing_token, $1 FROM claimed
 		)
-		SELECT `+jobColumns+` FROM claimed ORDER BY run_at, id`, workerID, lease, limit)
+		SELECT `+jobColumns+` FROM claimed`, workerID, lease, ids)
 	if err != nil {
 		return nil, fmt.Errorf("claim jobs: %w", err)
 	}
@@ -82,6 +82,7 @@ func (s *Store) Fail(ctx context.Context, id string, token int64, msg string, pe
 		finished_at = CASE WHEN $5 OR attempt_count >= max_attempts THEN clock_timestamp() END,
 		run_at      = CASE WHEN $5 OR attempt_count >= max_attempts THEN run_at
 		                   ELSE clock_timestamp() + $6::interval END,
+		dispatch_at = clock_timestamp() + $6::interval, dispatch_count = 0,
 		last_error  = $4`, id, token, permanent, backoff)
 }
 
@@ -89,7 +90,8 @@ func (s *Store) Fail(ctx context.Context, id string, token int64, msg string, pe
 // attempt, so deployments cannot use up a healthy job's budget.
 func (s *Store) Release(ctx context.Context, id string, token int64) error {
 	_, err := s.finish(ctx, "released", "", `
-		status = 'queued', attempt_count = attempt_count - 1, run_at = clock_timestamp()`, id, token)
+		status = 'queued', attempt_count = attempt_count - 1, run_at = clock_timestamp(),
+		dispatch_at = clock_timestamp(), dispatch_count = 0`, id, token)
 	return err
 }
 
@@ -133,6 +135,7 @@ func (s *Store) Reap(ctx context.Context, limit int) (requeued, dead int, err er
 				status      = CASE WHEN attempt_count >= max_attempts THEN 'dead' ELSE 'queued' END,
 				finished_at = CASE WHEN attempt_count >= max_attempts THEN clock_timestamp() END,
 				run_at      = CASE WHEN attempt_count >= max_attempts THEN run_at ELSE clock_timestamp() END,
+				dispatch_at = clock_timestamp(), dispatch_count = 0,
 				last_error = 'lease expired', updated_at = clock_timestamp()
 			FROM expired WHERE j.id = expired.id
 			RETURNING j.id, j.fencing_token, j.status

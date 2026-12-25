@@ -10,6 +10,7 @@ import (
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/app"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/worker"
 )
@@ -28,13 +29,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 		Concurrency:   int(concurrency),
 		Lease:         env.Duration("WORKER_LEASE", 30*time.Second),
 		Heartbeat:     env.Duration("WORKER_HEARTBEAT", 10*time.Second),
-		Poll:          env.Duration("WORKER_POLL", 500*time.Millisecond),
-		ReapInterval:  env.Duration("WORKER_REAP_INTERVAL", 5*time.Second),
+		RetryWait:     env.Duration("WORKER_RETRY_WAIT", 500*time.Millisecond),
 		ShutdownGrace: env.Duration("WORKER_SHUTDOWN_GRACE", 20*time.Second),
 		StopGrace:     env.Duration("WORKER_STOP_GRACE", 5*time.Second),
 		BackoffBase:   env.Duration("WORKER_BACKOFF_BASE", time.Second),
 		BackoffMax:    env.Duration("WORKER_BACKOFF_MAX", 5*time.Minute),
 	}
+	kafka := env.Kafka()
 	allowed := strings.Split(env.String("CALLBACK_ALLOWLIST", ""), ",")
 	if err := env.Err(); err != nil {
 		return err
@@ -43,14 +44,18 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	// Each running job may need a connection to heartbeat or record its
-	// result; the extra two are for claiming and reaping.
-	pool, err := app.OpenDB(context.WithoutCancel(ctx), concurrency+2)
+	// result; the extra one is for claiming.
+	pool, err := app.OpenDB(context.WithoutCancel(ctx), concurrency+1)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+	messages, err := queue.NewConsumer(kafka, log)
+	if err != nil {
+		return err
+	}
 	log.Info("started", "worker", cfg.ID, "concurrency", cfg.Concurrency)
-	worker.New(cfg, store.New(pool), map[string]handlers.Func{
+	worker.New(cfg, messages, store.New(pool), map[string]handlers.Func{
 		handlers.TypeChecksum:     handlers.Checksum,
 		handlers.TypeFlaky:        handlers.Flaky,
 		handlers.TypeHTTPCallback: handlers.HTTPCallback(allowed),

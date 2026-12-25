@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testdb"
@@ -48,9 +51,10 @@ func submit(t *testing.T, s *Store, n NewJob) Job {
 	return job
 }
 
+// claimOne claims the only queued job.
 func claimOne(t *testing.T, s *Store, worker string) Job {
 	t.Helper()
-	jobs, err := s.Claim(context.Background(), worker, longLease, 1)
+	jobs, err := s.Claim(context.Background(), worker, longLease, queued(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +62,29 @@ func claimOne(t *testing.T, s *Store, worker string) Job {
 		t.Fatalf("claimed %d jobs, want 1", len(jobs))
 	}
 	return jobs[0]
+}
+
+func queued(t *testing.T, s *Store) []string {
+	t.Helper()
+	return column[string](t, s, `SELECT id::text FROM jobs WHERE status = 'queued' ORDER BY id`)
+}
+
+func outbox(t *testing.T, s *Store) []string {
+	t.Helper()
+	return column[string](t, s, `SELECT job_id::text FROM outbox ORDER BY id`)
+}
+
+func column[T any](t *testing.T, s *Store, sql string, args ...any) []T {
+	t.Helper()
+	rows, err := s.pool.Query(context.Background(), sql, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[T])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // expireLease moves a lease into the past, which is what a paused or crashed
@@ -202,22 +229,25 @@ func TestSubmitIdempotencyRules(t *testing.T) {
 	}
 }
 
-func TestClaimNeverSharesAJob(t *testing.T) {
+// Many workers may be told about the same jobs at once, in any order.
+func TestClaimByIDOneWinner(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
-	ctx := context.Background()
-	const total, claimers = 1000, 20
+	const total, workers = 200, 20
 	exec(t, s.pool, `INSERT INTO jobs (tenant_id, type, payload, request_hash, max_attempts, timeout_ms)
 		SELECT 'acme', 'checksum', '', '', 3, 1000 FROM generate_series(1, $1)`, total)
+	ids := queued(t, s)
 
 	var mu sync.Mutex
 	owner := map[string]string{}
 	var wg sync.WaitGroup
-	for i := range claimers {
+	for i := range workers {
 		wg.Go(func() {
 			me := fmt.Sprintf("w%d", i)
-			for {
-				jobs, err := s.Claim(ctx, me, longLease, 7)
+			mine := slices.Clone(ids)
+			rand.Shuffle(len(mine), func(a, b int) { mine[a], mine[b] = mine[b], mine[a] })
+			for chunk := range slices.Chunk(mine, 9) {
+				jobs, err := s.Claim(context.Background(), me, longLease, chunk)
 				if err != nil {
 					t.Error(err)
 					return
@@ -229,31 +259,22 @@ func TestClaimNeverSharesAJob(t *testing.T) {
 					}
 					owner[j.ID] = me
 				}
-				done := len(owner) == total
 				mu.Unlock()
-				if done || len(jobs) == 0 {
-					return
-				}
 			}
 		})
 	}
 	wg.Wait()
-	// A claimer may stop early when others hold the remaining rows.
-	rest, err := s.Claim(ctx, "last", longLease, total)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := len(owner) + len(rest); got != total {
-		t.Fatalf("claimed %d of %d jobs", got, total)
+	if len(owner) != total {
+		t.Fatalf("claimed %d of %d jobs", len(owner), total)
 	}
 }
 
-func TestClaimSkipsDelayedJobs(t *testing.T) {
+func TestClaimSkipsJobsThatAreNotDue(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
 	later := time.Now().Add(time.Hour)
 	job := submit(t, s, newJob(func(j *NewJob) { j.RunAt = &later }))
-	jobs, err := s.Claim(context.Background(), "w", longLease, 10)
+	jobs, err := s.Claim(context.Background(), "w", longLease, []string{job.ID})
 	if err != nil || len(jobs) != 0 {
 		t.Fatalf("claimed %d early jobs, err=%v", len(jobs), err)
 	}
@@ -568,7 +589,7 @@ func TestCancelRacingClaimClosesAttempt(t *testing.T) {
 		id := submit(t, s, newJob()).ID
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			if _, err := s.Claim(ctx, "w", longLease, 1); err != nil {
+			if _, err := s.Claim(ctx, "w", longLease, []string{id}); err != nil {
 				t.Error(err)
 			}
 		})

@@ -1,8 +1,8 @@
 # Distributed Job Queue
 
-Applications often need slow or unreliable work, such as sending webhooks or processing files, to finish even when a server crashes. This service accepts those jobs over gRPC, runs them on workers, and keeps accepted jobs safe when a worker dies.
+Applications often need slow or unreliable work, such as sending webhooks or processing files, to finish even when a server crashes. This service accepts those jobs over gRPC, runs them on workers, and keeps accepted jobs safe when a worker, the scheduler, or Kafka fails.
 
-**Status:** Milestone 1 of 5. It runs correctly on one machine with one worker. Kafka, multiple workers, and Kubernetes come next; see [PLAN.md](PLAN.md).
+**Status:** Milestone 2 of 5. Several workers share jobs through Kafka, all on one machine. Metrics and Kubernetes come next; see [PLAN.md](PLAN.md).
 
 ## Quick start
 
@@ -16,26 +16,29 @@ make up
 make smoke
 ```
 
-`make smoke` runs one job of each type and prints `PASS`. To stop everything and delete the local data:
+This starts one API, one publisher, two schedulers, and four workers. `make smoke` runs one job of each type and prints `PASS`. To stop everything and delete the local data:
 
 ```bash
 make down
 ```
 
-To see a crash handled, `make crash-check` kills the only worker while it is running jobs, restarts it, and checks that every accepted job still finished. It does this three times.
+To see failures handled, `make failure-check` kills two workers, Kafka, the lead scheduler, and the publisher, and also erases Kafka's data. Each happens in its own copy of the system while it is busy. It then checks that every accepted job finished. It does this three times and takes about eight minutes. Results are in [docs/results](docs/results).
 
 ## How it works
 
 ```mermaid
 flowchart LR
     C[Client] -->|SubmitJob| A[gRPC API]
-    A -->|commit, then reply| P[(PostgreSQL)]
-    W[Worker] -->|claim, heartbeat, result| P
+    A -->|job + outbox row, one commit| P[(PostgreSQL)]
+    P -->|outbox rows| B[Publisher]
+    B -->|job ID| K[Kafka]
+    K --> W[Workers]
+    W -->|claim, heartbeat, result| P
     W --> H[Handlers: checksum, http_callback, flaky]
-    W -->|reap expired leases| P
+    S[Scheduler, one leader] -->|announce due jobs, reap expired leases| P
 ```
 
-- **PostgreSQL is the source of truth.** The API replies only after the job is committed.
+- **PostgreSQL is the source of truth.** The API replies only after the job is committed. A Kafka message is only a hint that a job may be ready, so a lost or repeated one does no harm.
 - **A claim is a lease.** A worker must keep renewing it. If the worker dies, the lease expires and the job runs again.
 - **A fencing token rises on every claim.** A worker that paused and lost its lease cannot record a result over its successor's.
 - **Delivery is at least once.** A job may run more than once, so handlers must be safe to repeat.
@@ -59,7 +62,8 @@ You also need Go 1.27. `make setup` installs the other tools into `./bin`, and `
 ## Known limitations
 
 - **No authentication or TLS.** The tenant is a label, not a security boundary, so the API is published only on localhost.
-- **One worker.** Running several is Milestone 2.
+- **One Kafka broker and one PostgreSQL server.** Stopping either delays jobs until it returns. Losing PostgreSQL's disk loses jobs.
+- **A job can wait behind a busy worker** while another is idle, because each Kafka partition belongs to one worker ([why](docs/adr/0008-kafka-consumer-groups.md)).
 - **Priority is stored but does not affect order yet.**
 - **Cancelling does not undo effects** a running job already had.
 - **No performance figures yet.** Load testing is Milestone 4.

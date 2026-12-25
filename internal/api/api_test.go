@@ -138,7 +138,7 @@ func TestJobLifecycle(t *testing.T) {
 	if _, err := c.pool.Exec(ctx, `UPDATE jobs SET run_at = now()`); err != nil {
 		t.Fatal(err)
 	}
-	jobs, err := c.store.Claim(ctx, "w", time.Minute, 1)
+	jobs, err := c.store.Claim(ctx, "w", time.Minute, []string{id})
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("claimed %d, err=%v", len(jobs), err)
 	}

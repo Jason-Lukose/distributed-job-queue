@@ -7,13 +7,13 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 1 (correct on one machine), built; waiting for Jason's review and the design quiz
-Done: tasks 1.1 to 1.14; acceptance checks passed from a fresh clone
-Next: Milestone 2 (outbox, Kafka, multiple workers, reaper and scheduler services), only after approval
+Milestone: 2 (distributed), built; in review
+Done: Milestone 1, merged 2026-12-24. Milestone 2 acceptance checks passed from a fresh clone on 2026-12-24
+Next: the design quiz for Milestones 1 and 2, merge, then plan Milestone 3 (metrics, Kubernetes)
 Known issues:
 - Stale results are counted in memory only until metrics arrive (Q-26)
-- Priority is stored but does not affect order yet (Q-16)
-- To settle in Milestone 2: Kafka lag will not include running jobs, because offsets are committed at claim time
+- Priority is stored but does not affect order yet (Q-16); it and tenant limits (Q-17) come after Milestone 3
+- For Milestone 3: Kafka lag will not include running jobs, because offsets are committed at claim time
 
 ## Commands
 
@@ -22,14 +22,12 @@ Known issues:
 - Test: `make test` (needs Docker; always runs with `-race`)
 - Lint: `make lint`
 - Everything CI runs: `make verify`; it must pass before every commit
-- Crash check: `make crash-check` (three runs in parallel)
+- Failure check: `make failure-check` (five kinds of failure, three runs each; about eight minutes)
 - After editing `.proto` files: `make generate`
 - Benchmark: Milestone 4
 - Tear down: `make down` (also deletes local data)
 
 ## Architecture
-
-Target design. Milestone 1 builds only the API, PostgreSQL, and one worker that polls PostgreSQL directly.
 
 ```text
 Client -> gRPC API -> PostgreSQL (job + outbox row, one transaction)
@@ -41,18 +39,19 @@ Client -> gRPC API -> PostgreSQL (job + outbox row, one transaction)
 
 PostgreSQL is the source of truth. Kafka only delivers work. If they disagree, PostgreSQL wins.
 
-Milestone 1: the worker process also runs the reaper loop. It moves to its own service in Milestone 2.
+The scheduler includes the reaper. Two run; one leads.
 
 Where things live:
 
 - `proto/jobqueue/v1/`: API definition; generated code in `gen/`
-- `cmd/`: one folder per binary: `api`, `worker`, `migrate`, `testserver`, and `check` (smoke and invariant checker)
-- `internal/store`: every SQL statement and state transition; `lease.go` holds what workers do
+- `cmd/`: one folder per binary: `api`, `publisher`, `scheduler`, `worker`, `migrate` (schema and Kafka topic), `testserver`, and `check` (smoke and invariant checker)
+- `internal/store`: every state transition and nearly all SQL (the leader lock is in `internal/scheduler`); `lease.go` holds what workers do, `dispatch.go` the outbox
 - `internal/api`: gRPC handlers, validation, error codes, health
-- `internal/worker`: claim loop, heartbeats, reaper loop, shutdown
+- `internal/worker`: claim loop, heartbeats, shutdown
+- `internal/queue`: all Kafka code; `internal/publisher`: outbox to Kafka; `internal/scheduler`: leader election, reaping, due jobs
 - `internal/handlers`: `checksum`, `http_callback`, `flaky`
-- `internal/testdb`: a fresh PostgreSQL database for each test
-- `migrations/`, `compose.yaml`, `Dockerfile`, `scripts/crash-check.sh`
+- `internal/testdb`, `internal/testkafka`: a fresh database or topic for each test
+- `migrations/`, `compose.yaml`, `Dockerfile`, `scripts/failure-check.sh`
 - `docs/adr/`, `docs/ACCEPTANCE.md`, `docs/results/`
 
 ## Rules that must never break
@@ -83,6 +82,9 @@ Where things live:
 4. [Idempotent submission](docs/adr/0004-idempotent-submission.md)
 5. [Attempts, crashes, and replay](docs/adr/0005-attempts-and-replay.md): a clean shutdown refunds the attempt, a crash does not
 6. [Cancellation takes effect at once](docs/adr/0006-cancellation.md)
+7. [Transactional outbox](docs/adr/0007-transactional-outbox.md)
+8. [Kafka consumer groups](docs/adr/0008-kafka-consumer-groups.md)
+9. [Scheduler leadership](docs/adr/0009-scheduler-leadership.md)
 
 ## Measured results
 
@@ -91,3 +93,4 @@ Never write an estimate here. No performance figures yet.
 | Metric | Value | Date | Raw output |
 |---|---|---|---|
 | Accepted jobs lost when the only worker is killed (3 runs of 300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m1-crash-check.md) |
+| Accepted jobs lost across 15 failure checks: workers, Kafka, Kafka's data, lead scheduler, publisher (6,300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m2-failure-check.md) |

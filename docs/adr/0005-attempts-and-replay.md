@@ -17,3 +17,5 @@ Option 3. Counting claims bounds a job that kills workers; option 1 would loop f
 
 ## Downside accepted
 Several unlucky machine crashes can send a healthy job to `dead`, and an operator must replay it. `dead` is final only until then.
+
+A claim can also be wasted without a crash. If PostgreSQL saves a claim but the reply is lost, the worker does not know it owns the job, so the lease runs out and the attempt counts. A job allowed only one attempt then ends `dead` without having run; it can be replayed.

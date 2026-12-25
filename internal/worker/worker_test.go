@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testdb"
 )
@@ -21,19 +23,13 @@ import (
 func testConfig() Config {
 	return Config{
 		ID: "test", Concurrency: 3, Lease: 10 * time.Second, Heartbeat: 100 * time.Millisecond,
-		Poll: 20 * time.Millisecond, ReapInterval: 50 * time.Millisecond,
+		RetryWait:     20 * time.Millisecond,
 		ShutdownGrace: 10 * time.Second, StopGrace: 100 * time.Millisecond,
 		BackoffBase: time.Millisecond, BackoffMax: 10 * time.Millisecond,
 	}
 }
 
-func newStore(t *testing.T) *store.Store {
-	t.Helper()
-	s, _ := newStoreAndPool(t)
-	return s
-}
-
-func newStoreAndPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
+func newStore(t *testing.T) (*store.Store, *pgxpool.Pool) {
 	t.Helper()
 	pool := testdb.New(t)
 	if err := store.Migrate(context.Background(), pool); err != nil {
@@ -42,14 +38,36 @@ func newStoreAndPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 	return store.New(pool), pool
 }
 
+// pollSource announces whatever is due by asking PostgreSQL, standing in for the
+// outbox, scheduler, and Kafka in tests of how a worker runs jobs.
+type pollSource struct{ pool *pgxpool.Pool }
+
+func (p pollSource) Next(ctx context.Context, limit int) queue.Batch {
+	rows, err := p.pool.Query(ctx, `SELECT id::text FROM jobs
+		WHERE status = 'queued' AND run_at <= now() ORDER BY run_at, id LIMIT $1`, limit)
+	var ids []string
+	if err == nil {
+		ids, _ = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if len(ids) == 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return queue.Batch{JobIDs: ids, Done: func(context.Context) error { return nil }}
+}
+
+func (pollSource) Close() {}
+
 // start runs a worker whose only handler is h. The returned function begins a
 // clean shutdown and waits for it.
-func start(t *testing.T, s *store.Store, cfg Config, h handlers.Func) (stop func()) {
+func start(t *testing.T, src Source, s *store.Store, cfg Config, h handlers.Func) (stop func()) {
 	t.Helper()
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	w := New(cfg, s, map[string]handlers.Func{"test": h}, slog.New(slog.NewTextHandler(t.Output(), nil)))
+	w := New(cfg, src, s, map[string]handlers.Func{"test": h}, slog.New(slog.NewTextHandler(t.Output(), nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()
@@ -97,7 +115,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 
 func TestConcurrencyLimit(t *testing.T) {
 	t.Parallel()
-	s := newStore(t)
+	s, pool := newStore(t)
 	var ids []string
 	for range 20 {
 		ids = append(ids, submit(t, s, 1, time.Minute))
@@ -105,7 +123,7 @@ func TestConcurrencyLimit(t *testing.T) {
 	var running atomic.Int64
 	var mu sync.Mutex
 	var peak int64
-	start(t, s, testConfig(), func(context.Context, store.Job) error {
+	start(t, pollSource{pool}, s, testConfig(), func(context.Context, store.Job) error {
 		n := running.Add(1)
 		defer running.Add(-1)
 		mu.Lock()
@@ -126,11 +144,11 @@ func TestConcurrencyLimit(t *testing.T) {
 
 func TestHeartbeatKeepsLongJob(t *testing.T) {
 	t.Parallel()
-	s := newStore(t)
+	s, pool := newStore(t)
 	cfg := testConfig()
 	cfg.Lease = 2 * time.Second
 	id := submit(t, s, 1, time.Minute)
-	start(t, s, cfg, func(context.Context, store.Job) error {
+	start(t, pollSource{pool}, s, cfg, func(context.Context, store.Job) error {
 		time.Sleep(4 * time.Second) // twice the lease
 		return nil
 	})
@@ -141,10 +159,10 @@ func TestHeartbeatKeepsLongJob(t *testing.T) {
 
 func TestCancelStopsHandler(t *testing.T) {
 	t.Parallel()
-	s := newStore(t)
+	s, pool := newStore(t)
 	id := submit(t, s, 5, time.Minute)
 	stopped := make(chan error, 1)
-	start(t, s, testConfig(), func(ctx context.Context, _ store.Job) error {
+	start(t, pollSource{pool}, s, testConfig(), func(ctx context.Context, _ store.Job) error {
 		<-ctx.Done()
 		stopped <- context.Cause(ctx)
 		return ctx.Err()
@@ -180,9 +198,9 @@ func TestFailuresAreClassified(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newStore(t)
+			s, pool := newStore(t)
 			id := submit(t, s, 2, 150*time.Millisecond)
-			start(t, s, testConfig(), tc.handler)
+			start(t, pollSource{pool}, s, testConfig(), tc.handler)
 			job := waitStatus(t, s, id, store.StatusDead)
 			if job.FencingToken != tc.attempts || job.LastError != tc.lastErr {
 				t.Errorf("attempts=%d error=%q, want %d and %q", job.FencingToken, job.LastError, tc.attempts, tc.lastErr)
@@ -193,10 +211,10 @@ func TestFailuresAreClassified(t *testing.T) {
 
 func TestHandlerIgnoringTimeoutDoesNotHoldJob(t *testing.T) {
 	t.Parallel()
-	s := newStore(t)
+	s, pool := newStore(t)
 	id := submit(t, s, 1, 100*time.Millisecond)
 	unblock := make(chan struct{})
-	start(t, s, testConfig(), func(context.Context, store.Job) error { <-unblock; return nil })
+	start(t, pollSource{pool}, s, testConfig(), func(context.Context, store.Job) error { <-unblock; return nil })
 	t.Cleanup(func() { close(unblock) }) // runs before the worker is stopped
 	job := waitStatus(t, s, id, store.StatusDead)
 	if job.LastError != "timed out after 100ms" {
@@ -206,11 +224,11 @@ func TestHandlerIgnoringTimeoutDoesNotHoldJob(t *testing.T) {
 
 func TestShutdownFinishesRunningJobAndClaimsNoMore(t *testing.T) {
 	t.Parallel()
-	s := newStore(t)
+	s, pool := newStore(t)
 	cfg := testConfig()
 	cfg.Concurrency = 1
 	first, second := submit(t, s, 1, time.Minute), submit(t, s, 1, time.Minute)
-	stop := start(t, s, cfg, func(context.Context, store.Job) error { time.Sleep(500 * time.Millisecond); return nil })
+	stop := start(t, pollSource{pool}, s, cfg, func(context.Context, store.Job) error { time.Sleep(500 * time.Millisecond); return nil })
 	waitStatus(t, s, first, store.StatusRunning)
 	stop()
 	if got := get(t, s, first).Status; got != store.StatusSucceeded {
@@ -223,30 +241,16 @@ func TestShutdownFinishesRunningJobAndClaimsNoMore(t *testing.T) {
 
 func TestShutdownReleasesUnfinishedJob(t *testing.T) {
 	t.Parallel()
-	s := newStore(t)
+	s, pool := newStore(t)
 	cfg := testConfig()
 	cfg.ShutdownGrace = 100 * time.Millisecond
 	id := submit(t, s, 1, time.Minute)
-	stop := start(t, s, cfg, func(ctx context.Context, _ store.Job) error { <-ctx.Done(); return ctx.Err() })
+	stop := start(t, pollSource{pool}, s, cfg, func(ctx context.Context, _ store.Job) error { <-ctx.Done(); return ctx.Err() })
 	waitStatus(t, s, id, store.StatusRunning)
 	stop()
 	job := get(t, s, id)
 	if job.Status != store.StatusQueued || job.AttemptCount != 0 {
 		t.Errorf("status=%s attempts=%d, want queued with the attempt refunded", job.Status, job.AttemptCount)
-	}
-}
-
-func TestReapsCrashedWorkersJob(t *testing.T) {
-	t.Parallel()
-	s := newStore(t)
-	id := submit(t, s, 2, time.Minute)
-	// Claim directly and never report back, as a crashed worker would.
-	if jobs, err := s.Claim(context.Background(), "crashed", 200*time.Millisecond, 1); err != nil || len(jobs) != 1 {
-		t.Fatalf("claimed %d, err=%v", len(jobs), err)
-	}
-	start(t, s, testConfig(), func(context.Context, store.Job) error { return nil })
-	if job := waitStatus(t, s, id, store.StatusSucceeded); job.AttemptCount != 2 {
-		t.Errorf("attempts = %d, want 2: a crash uses one", job.AttemptCount)
 	}
 }
 
@@ -266,13 +270,13 @@ func TestBackoffGrowsAndIsCapped(t *testing.T) {
 
 func TestStuckHandlerKeepsItsSlot(t *testing.T) {
 	t.Parallel()
-	s := newStore(t)
+	s, pool := newStore(t)
 	cfg := testConfig()
 	cfg.Concurrency = 1
 	stuck := submit(t, s, 1, 100*time.Millisecond)
 	waiting := submit(t, s, 1, time.Minute)
 	unblock := make(chan struct{})
-	start(t, s, cfg, func(_ context.Context, job store.Job) error {
+	start(t, pollSource{pool}, s, cfg, func(_ context.Context, job store.Job) error {
 		if job.ID == stuck {
 			<-unblock
 		}
@@ -291,12 +295,12 @@ func TestStuckHandlerKeepsItsSlot(t *testing.T) {
 
 func TestOutageLongerThanLeaseStopsHandler(t *testing.T) {
 	t.Parallel()
-	s, pool := newStoreAndPool(t)
+	s, pool := newStore(t)
 	cfg := testConfig()
 	cfg.Lease = 2 * time.Second
 	id := submit(t, s, 1, time.Minute)
 	stopped := make(chan error, 1)
-	start(t, s, cfg, func(ctx context.Context, _ store.Job) error {
+	start(t, pollSource{pool}, s, cfg, func(ctx context.Context, _ store.Job) error {
 		<-ctx.Done()
 		stopped <- context.Cause(ctx)
 		return ctx.Err()
@@ -316,11 +320,11 @@ func TestOutageLongerThanLeaseStopsHandler(t *testing.T) {
 
 func TestResultIsRecordedAfterShortOutage(t *testing.T) {
 	t.Parallel()
-	s, pool := newStoreAndPool(t)
+	s, pool := newStore(t)
 	cfg := testConfig()
 	id := submit(t, s, 1, time.Minute)
 	finish := make(chan struct{})
-	start(t, s, cfg, func(context.Context, store.Job) error { <-finish; return nil })
+	start(t, pollSource{pool}, s, cfg, func(context.Context, store.Job) error { <-finish; return nil })
 	waitStatus(t, s, id, store.StatusRunning)
 	restore := testdb.Cut(t, pool)
 	close(finish)
@@ -363,10 +367,10 @@ func (c slowConn) Read(b []byte) (int, error) {
 // took longer than a heartbeat: the job would sit leased with nobody running it.
 func TestSlowClaimReplyIsNotDropped(t *testing.T) {
 	t.Parallel()
-	s, pool := newStoreAndPool(t)
+	s, pool := newStore(t)
 	id := submit(t, s, 1, time.Minute)
 	cfg := testConfig()
-	start(t, slowReplies(t, pool, 2*cfg.Heartbeat), cfg, func(context.Context, store.Job) error { return nil })
+	start(t, pollSource{pool}, slowReplies(t, pool, 2*cfg.Heartbeat), cfg, func(context.Context, store.Job) error { return nil })
 	if job := waitStatus(t, s, id, store.StatusSucceeded); job.FencingToken != 1 {
 		t.Errorf("job was claimed %d times, want once", job.FencingToken)
 	}

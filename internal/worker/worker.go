@@ -11,10 +11,9 @@ import (
 	"time"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 )
-
-const reapBatch = 500
 
 // Reasons a running handler is told to stop.
 var (
@@ -31,9 +30,8 @@ type Config struct {
 	// Heartbeat is how often a lease is renewed. It must be well under Lease,
 	// so one missed beat is harmless.
 	Heartbeat time.Duration
-	// Poll is how long to wait before looking for work again when idle.
-	Poll         time.Duration
-	ReapInterval time.Duration
+	// RetryWait is the pause before trying to claim again after an error.
+	RetryWait time.Duration
 	// ShutdownGrace is how long running jobs get to finish after shutdown starts.
 	ShutdownGrace time.Duration
 	// StopGrace is how long a handler gets to return once told to stop.
@@ -51,15 +49,24 @@ func (c Config) Validate() error {
 		return errors.New("concurrency must be at least 1")
 	case c.Heartbeat <= 0 || c.Lease < 3*c.Heartbeat:
 		return errors.New("lease must be at least three heartbeats")
-	case c.Poll <= 0 || c.ReapInterval <= 0 || c.BackoffBase <= 0 || c.BackoffMax < c.BackoffBase:
-		return errors.New("poll, reap, and backoff times must be positive, and maximum backoff at least the base")
+	case c.RetryWait <= 0 || c.BackoffBase <= 0 || c.BackoffMax < c.BackoffBase:
+		return errors.New("retry and backoff times must be positive, and maximum backoff at least the base")
 	}
 	return nil
+}
+
+// Source announces jobs that may be ready.
+type Source interface {
+	// Next waits for announcements and returns at most limit.
+	Next(ctx context.Context, limit int) queue.Batch
+	// Close stops receiving. Batches that were not Done go to other workers.
+	Close()
 }
 
 // Worker runs jobs until told to stop.
 type Worker struct {
 	cfg      Config
+	source   Source
 	store    *store.Store
 	handlers map[string]handlers.Func
 	log      *slog.Logger
@@ -67,48 +74,58 @@ type Worker struct {
 	abandon chan struct{}
 }
 
-// New returns a Worker. The config must already be valid.
-func New(cfg Config, s *store.Store, h map[string]handlers.Func, log *slog.Logger) *Worker {
-	return &Worker{cfg: cfg, store: s, handlers: h, log: log.With("worker", cfg.ID), abandon: make(chan struct{})}
+// New returns a Worker, which closes src when it stops. The config must already
+// be valid.
+func New(cfg Config, src Source, s *store.Store, h map[string]handlers.Func, log *slog.Logger) *Worker {
+	return &Worker{cfg: cfg, source: src, store: s, handlers: h, log: log.With("worker", cfg.ID), abandon: make(chan struct{})}
 }
 
 // Run works until ctx ends, then stops claiming, lets running jobs finish
 // within ShutdownGrace, and releases the rest. Call it once.
 func (w *Worker) Run(ctx context.Context) {
-	var background, jobs sync.WaitGroup
-	background.Go(func() { w.reapLoop(ctx) })
-
+	var jobs sync.WaitGroup
 	slots := make(chan struct{}, w.cfg.Concurrency) // holds one entry per running job
-	freed := make(chan struct{}, 1)
-	for ctx.Err() == nil {
-		// Claim only what can start now. A claimed job waiting for a slot
-		// would hold a lease while doing nothing.
-		free := w.cfg.Concurrency - len(slots)
-		// PostgreSQL starts the lease after this moment, so measuring from here
-		// never makes the worker believe it has longer than it does.
-		leaseEnds := time.Now().Add(w.cfg.Lease)
-		claimed := w.claim(ctx, free)
+	for {
+		// Wait for a free slot before asking for work. Jobs this worker cannot
+		// start yet stay in Kafka, where they count as waiting.
+		select {
+		case <-ctx.Done():
+		case slots <- struct{}{}:
+			<-slots
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		// Only this loop fills slots, so the free ones stay free.
+		batch := w.source.Next(ctx, w.cfg.Concurrency-len(slots))
+		claimed, leaseEnds, ok := w.claim(ctx, batch.JobIDs)
+		if !ok {
+			break // never claimed, so not Done: another worker will get these
+		}
 		for _, job := range claimed {
 			slots <- struct{}{}
 			jobs.Go(func() {
 				w.execute(job, leaseEnds)
 				<-slots
-				select {
-				case freed <- struct{}{}:
-				default:
-				}
 			})
 		}
-		if free > 0 && len(claimed) == free {
-			continue // there may be more work; the next pass waits if full
-		}
-		select {
-		case <-ctx.Done():
-		case <-freed:
-		case <-time.After(w.cfg.Poll):
+		// The claims are committed, so Kafka may forget the messages. If this
+		// fails they come again and are found to be already claimed.
+		if err := batch.Done(context.WithoutCancel(ctx)); err != nil {
+			w.log.Warn("could not commit offsets", "error", err)
 		}
 	}
 
+	// Leave now, so that other workers get this one's share while it finishes.
+	// Leaving can hang if Kafka is down, and must not use up the grace period.
+	left := make(chan struct{})
+	go func() { w.source.Close(); close(left) }()
+	defer func() {
+		select {
+		case <-left:
+		case <-time.After(w.cfg.StopGrace):
+		}
+	}()
 	w.log.Info("shutting down", "running", len(slots))
 	finished := make(chan struct{})
 	go func() { jobs.Wait(); close(finished) }()
@@ -122,40 +139,33 @@ func (w *Worker) Run(ctx context.Context) {
 			w.log.Error("some handlers did not stop")
 		}
 	}
-	background.Wait()
 }
 
-func (w *Worker) claim(ctx context.Context, limit int) []store.Job {
-	if limit == 0 {
-		return nil
-	}
-	// Giving up on a claim is costly: PostgreSQL may have committed it, leaving
-	// the job leased with nobody running it. So shutdown does not interrupt a
-	// claim, and the reply is useful until much of the lease has passed.
-	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.cfg.Lease/2)
-	defer cancel()
-	jobs, err := w.store.Claim(claimCtx, w.cfg.ID, w.cfg.Lease, limit)
-	if err != nil {
-		w.log.Error("claim failed", "error", err)
-	}
-	return jobs
-}
-
-func (w *Worker) reapLoop(ctx context.Context) {
-	for {
+// claim leases the announced jobs, trying until PostgreSQL answers. It returns
+// when the leases end, and false if shutdown came first.
+func (w *Worker) claim(ctx context.Context, ids []string) ([]store.Job, time.Time, bool) {
+	for len(ids) > 0 {
+		// PostgreSQL starts the lease after this moment, so measuring from here
+		// never makes the worker believe it has longer than it does.
+		leaseEnds := time.Now().Add(w.cfg.Lease)
+		// Giving up on a claim is costly: PostgreSQL may have committed it,
+		// leaving the job leased with nobody running it. So shutdown does not
+		// interrupt a claim, and the reply is useful until much of the lease
+		// has passed.
+		claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.cfg.Lease/2)
+		jobs, err := w.store.Claim(claimCtx, w.cfg.ID, w.cfg.Lease, ids)
+		cancel()
+		if err == nil {
+			return jobs, leaseEnds, true
+		}
+		w.log.Error("claim failed, will try again", "error", err)
 		select {
 		case <-ctx.Done():
-			return
-		case <-time.After(w.cfg.ReapInterval):
-		}
-		requeued, dead, err := w.store.Reap(ctx, reapBatch)
-		switch {
-		case err != nil && ctx.Err() == nil:
-			w.log.Error("reap failed", "error", err)
-		case requeued+dead > 0:
-			w.log.Warn("expired leases reaped", "requeued", requeued, "dead", dead)
+			return nil, time.Time{}, false
+		case <-time.After(w.cfg.RetryWait):
 		}
 	}
+	return nil, time.Time{}, true
 }
 
 // execute runs one attempt and records its result. It returns only when the
