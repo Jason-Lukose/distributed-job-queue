@@ -7,9 +7,9 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 4, proof (load tests and F-1 to F-6); plan drafted, waiting for Jason's approval
+Milestone: 4, proof (load tests and F-1 to F-6); approved 2026-12-25 and in progress
 Done: Milestones 1 and 2, merged 2026-12-24; Milestone 3, then priorities (Q-16) and tenant limits (Q-17), merged 2026-12-25. Acceptance checks passed from fresh clones
-Next: build it once approved. The design quiz for everything so far is still owed
+Next: finish it. The design quiz for everything so far is still owed
 Known issues:
 - How long jobs are held by a tenant's limit is not measured (ADR 14)
 - If one priority's topic cannot be written, the publisher stops for all three (ADR 13)

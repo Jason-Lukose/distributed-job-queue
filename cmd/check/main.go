@@ -6,6 +6,7 @@
 //	check slow -n 300  jobs that only take time; each must use one attempt
 //	check dead -n 1    jobs that must fail for good
 //	check fair -max-running 16  see fair.go
+//	check bench -rate 1000 -for 10m  speed at a fixed rate; see bench.go
 package main
 
 import (
@@ -49,7 +50,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: check smoke | load | slow | dead | fair [flags]")
+		return errors.New("usage: check smoke | load | slow | dead | fair | bench [flags]")
 	}
 	flags := flag.NewFlagSet("check", flag.ExitOnError)
 	n := flags.Int("n", 300, "jobs to submit")
@@ -59,6 +60,8 @@ func run() error {
 	over := flags.Duration("over", 0, "spread the submissions over this time")
 	each := flags.Duration("each", 10*time.Second, "how long each slow job runs")
 	maxRunning := flags.Int("max-running", 48, "running limit of each tenant")
+	rate := flags.Int("rate", 1000, "submissions a second")
+	length := flags.Duration("for", time.Minute, "how long to keep up the rate")
 	_ = flags.Parse(os.Args[2:])
 	ctx, cancel := context.WithTimeout(context.Background(), *wait)
 	defer cancel()
@@ -91,6 +94,8 @@ func run() error {
 		return c.same(ctx, *n, `{"fail_rate":1,"permanent":true}`, pb.JobStatus_JOB_STATUS_DEAD)
 	case "fair":
 		return c.fair(ctx, *maxRunning)
+	case "bench":
+		return c.bench(ctx, *rate, *length)
 	}
 	return fmt.Errorf("unknown check %q", os.Args[1])
 }
@@ -281,17 +286,38 @@ type (
 // should.
 func (c checker) submit(ctx context.Context, j job) (ref, error) {
 	for {
-		r, err := c.SubmitJob(ctx, &pb.SubmitJobRequest{
-			TenantId: j.tenant, Type: j.kind, Payload: []byte(j.payload), IdempotencyKey: j.key, Priority: j.priority,
-			Timeout: durationpb.New(5 * time.Minute), // slow jobs outlast the default
-		})
+		id, err := c.once(ctx, j)
 		if status.Code(err) != codes.ResourceExhausted {
-			return ref{j.tenant, r.GetJob().GetId()}, err
+			return id, err
 		}
 		c.refused.Add(1)
 		select {
 		case <-ctx.Done():
 			return ref{}, err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (c checker) once(ctx context.Context, j job) (ref, error) {
+	r, err := c.SubmitJob(ctx, &pb.SubmitJobRequest{
+		TenantId: j.tenant, Type: j.kind, Payload: []byte(j.payload), IdempotencyKey: j.key, Priority: j.priority,
+		Timeout: durationpb.New(5 * time.Minute), // slow jobs outlast the default
+	})
+	return ref{j.tenant, r.GetJob().GetId()}, err
+}
+
+// keepTrying repeats a failed submission until ctx ends. An error does not say
+// whether the job was stored; the same idempotency key makes a repeat safe.
+func (c checker) keepTrying(ctx context.Context, j job) (id ref, tries int, err error) {
+	for {
+		tries++
+		if id, err = c.once(ctx, j); err == nil {
+			return id, tries, nil
+		}
+		select {
+		case <-ctx.Done():
+			return ref{}, tries, err
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

@@ -1,6 +1,6 @@
 # Plan: Milestone 4, proof
 
-**Status:** draft, waiting for Jason's approval. No code yet.
+**Status:** approved 2026-12-25 with both recommendations; in progress.
 
 **Goal:** measured numbers for speed, and formal proof that failures lose no accepted job, with a written analysis of what limits the system.
 

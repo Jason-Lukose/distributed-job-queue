@@ -1,0 +1,15 @@
+# Added to compose.yaml during benchmarks.
+services:
+  postgres:
+    # The first setting keeps count of every statement. The other two make each
+    # flush to disk take longer: PostgreSQL waits this many microseconds first,
+    # and other commits can join in meanwhile, as they would on a slow disk.
+    command:
+      - postgres
+      - -cshared_preload_libraries=${PG_PRELOAD-pg_stat_statements}
+      - -ccommit_delay=${DISK_US:-0}
+      - -ccommit_siblings=0
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [tools]
+    volumes: ["./deploy/bench/k6.js:/k6.js:ro", "./proto:/proto:ro"]

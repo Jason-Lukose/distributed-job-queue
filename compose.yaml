@@ -120,6 +120,7 @@ services:
     build: { context: ., target: check }
     profiles: [tools]
     environment:
+      <<: *db # only the benchmark reads it
       API_ADDR: api:50051
       CALLBACK_URL: http://testserver:8080
 
