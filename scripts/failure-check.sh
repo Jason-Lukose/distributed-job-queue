@@ -4,7 +4,7 @@
 # something; otherwise a pass would mean nothing. Every run uses its own
 # containers and data, which are removed afterwards.
 #
-# Usage: scripts/failure-check.sh workers|kafka|scheduler|publisher <run number>
+# Usage: scripts/failure-check.sh workers|kafka|kafka-wipe|scheduler|publisher <run number>
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,6 +12,8 @@ export COMPOSE_PROJECT_NAME="jobqueue-fail-$1-$2"
 export API_PORT="" # any free port, so runs do not collide
 # Short leases finish sooner; few slots keep jobs waiting and running for longer.
 export WORKER_LEASE=5s WORKER_HEARTBEAT=1s WORKER_CONCURRENCY=2
+# With an outage, the backlog must still clear well within a minute; see the end.
+case "$1" in kafka | publisher) WORKER_CONCURRENCY=6 ;; esac
 
 compose() { docker compose --progress quiet "$@"; }
 sql() { compose exec -T postgres psql -U jobqueue -Atc "$1"; }
@@ -74,6 +76,12 @@ case "$1" in
     sleep 20
     compose start kafka
     ;;
+  kafka-wipe)
+    # A new container has an empty disk: no topic, no messages, no offsets.
+    compose rm --stop --force kafka >/dev/null 2>&1
+    submit_during_outage kafka
+    compose up --detach --no-deps kafka >/dev/null 2>&1
+    ;;
   publisher)
     compose kill --signal KILL publisher
     submit_during_outage "the publisher"
@@ -99,3 +107,14 @@ esac
 
 wait "$first"
 if [[ -n "$second" ]]; then wait "$second"; fi
+
+# The scheduler announces a job again if nobody claims it for a minute. That
+# could hide a publisher that loses messages, so many repeats are a failure,
+# except after a wipe, where they are the point.
+repeats="$(sql "SELECT count(*) FROM jobs WHERE dispatch_count > 1")"
+echo "announced again:       $repeats"
+if [[ "$1" == kafka-wipe ]]; then
+  ((repeats > 0)) || die "the wipe lost no messages, so this run proves nothing"
+elif ((repeats > 30)); then
+  die "too many jobs needed a second announcement"
+fi

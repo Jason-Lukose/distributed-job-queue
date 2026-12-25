@@ -131,16 +131,15 @@ func (s *Scheduler) disconnect(ctx context.Context, conn *pgx.Conn) {
 	}
 }
 
-// lead works once per tick. It returns when ctx ends or the lock's connection
-// can no longer be shown to be alive.
+// lead works once per tick. It returns when ctx ends, when the lock's
+// connection can no longer be shown to be alive, or when the work fails: a
+// leader that cannot work must let another replica try.
 func (s *Scheduler) lead(ctx context.Context, conn *pgx.Conn) error {
 	tick := time.NewTicker(s.cfg.Tick)
 	defer tick.Stop()
 	for {
-		if err := s.drain(ctx, conn, "reap expired leases", s.reap); err != nil {
-			return err
-		}
-		if err := s.drain(ctx, conn, "dispatch due jobs", s.dispatch); err != nil {
+		// A problem with one kind of work must not hold up the other.
+		if err := errors.Join(s.drain(ctx, conn, s.reap), s.drain(ctx, conn, s.dispatch)); err != nil {
 			return err
 		}
 		select {
@@ -152,9 +151,8 @@ func (s *Scheduler) lead(ctx context.Context, conn *pgx.Conn) error {
 }
 
 // drain runs step until it returns less than a full batch, proving leadership
-// before each one. It returns an error only if that proof fails; a failed step
-// is tried again next tick.
-func (s *Scheduler) drain(ctx context.Context, conn *pgx.Conn, name string, step func(context.Context) (int, error)) error {
+// before each one.
+func (s *Scheduler) drain(ctx context.Context, conn *pgx.Conn, step func(context.Context) (int, error)) error {
 	for {
 		// A live session still holds its locks.
 		if err := call(ctx, conn.Ping); err != nil {
@@ -165,14 +163,8 @@ func (s *Scheduler) drain(ctx context.Context, conn *pgx.Conn, name string, step
 			n, err = step(ctx)
 			return err
 		})
-		if err != nil {
-			if ctx.Err() == nil {
-				s.log.Error(name+" failed", "error", err)
-			}
-			return nil
-		}
-		if n < batch {
-			return nil
+		if err != nil || n < batch {
+			return err
 		}
 	}
 }

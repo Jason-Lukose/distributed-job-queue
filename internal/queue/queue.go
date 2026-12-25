@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -25,6 +26,7 @@ const Partitions = 12
 const (
 	sendTimeout   = 10 * time.Second
 	commitTimeout = 5 * time.Second
+	errorPause    = 500 * time.Millisecond
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -34,19 +36,21 @@ type Config struct {
 	Brokers []string
 	Topic   string
 	Group   string
+	// Replicas is how many copies of each message Kafka keeps.
+	Replicas int16
 }
 
 // EnsureTopic creates the topic if needed and checks its partition count. It
 // is safe to repeat. Kafka keeps messages for a limited time; that is enough,
 // since PostgreSQL can recreate any of them.
-func EnsureTopic(ctx context.Context, cfg Config, replicas int16) error {
+func EnsureTopic(ctx context.Context, cfg Config) error {
 	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...))
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 	admin := kadm.NewClient(client)
-	if _, err := admin.CreateTopic(ctx, Partitions, replicas, nil, cfg.Topic); err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
+	if _, err := admin.CreateTopic(ctx, Partitions, cfg.Replicas, nil, cfg.Topic); err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
 		return fmt.Errorf("create topic: %w", err)
 	}
 	// A new topic can take a moment to become visible.
@@ -72,7 +76,7 @@ func EnsureTopic(ctx context.Context, cfg Config, replicas int16) error {
 // Producer sends announcements.
 type Producer struct {
 	client *kgo.Client
-	topic  string
+	cfg    Config
 }
 
 // NewProducer returns a Producer. It connects when first used.
@@ -91,19 +95,26 @@ func NewProducer(cfg Config) (*Producer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Producer{client: client, topic: cfg.Topic}, nil
+	return &Producer{client: client, cfg: cfg}, nil
 }
 
 // Send returns nil only once Kafka has stored every message. After an error,
-// some may still have been stored.
+// some may still have been stored. If Kafka has lost the topic, Send recreates
+// it, so that a later call can succeed.
 func (p *Producer) Send(ctx context.Context, jobIDs []string) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	records := make([]*kgo.Record, len(jobIDs))
 	for i, id := range jobIDs {
-		records[i] = &kgo.Record{Topic: p.topic, Value: []byte(id)}
+		records[i] = &kgo.Record{Topic: p.cfg.Topic, Value: []byte(id)}
 	}
 	if err := p.client.ProduceSync(ctx, records...).FirstErr(); err != nil {
+		if errors.Is(err, kerr.UnknownTopicID) || errors.Is(err, kerr.UnknownTopicOrPartition) {
+			// The client never follows a recreated topic unless told to forget
+			// the old one.
+			p.client.PurgeTopicsFromProducing(p.cfg.Topic)
+			err = errors.Join(err, EnsureTopic(ctx, p.cfg))
+		}
 		return fmt.Errorf("send to Kafka: %w", err)
 	}
 	return nil
@@ -115,6 +126,7 @@ func (p *Producer) Close() { p.client.Close() }
 // Consumer receives announcements as one member of the worker group.
 type Consumer struct {
 	client *kgo.Client
+	topic  string
 	log    *slog.Logger
 }
 
@@ -129,13 +141,15 @@ func NewConsumer(cfg Config, log *slog.Logger) (*Consumer, error) {
 		// take it over. The default is 45 seconds.
 		kgo.SessionTimeout(10*time.Second),
 		kgo.HeartbeatInterval(2*time.Second),
+		// Needed to notice that the topic was recreated.
+		kgo.KeepRetryableFetchErrors(),
 		// A group with no saved position must not skip what is waiting.
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 	)
 	if err != nil {
 		return nil, err
 	}
-	return &Consumer{client: client, log: log}, nil
+	return &Consumer{client: client, topic: cfg.Topic, log: log}, nil
 }
 
 // Batch is a set of announced jobs.
@@ -152,12 +166,22 @@ type Batch struct {
 // an empty batch when ctx ends or after an error, which it logs.
 func (c *Consumer) Next(ctx context.Context, limit int) Batch {
 	fetches := c.client.PollRecords(ctx, limit)
-	if ctx.Err() == nil {
-		fetches.EachError(func(topic string, partition int32, err error) {
-			c.log.Error("fetch failed", "topic", topic, "partition", partition, "error", err)
-		})
-	}
 	records := fetches.Records()
+	if errs := fetches.Errors(); len(errs) > 0 && ctx.Err() == nil {
+		c.log.Warn("fetch failed", "partition", errs[0].Partition, "error", errs[0].Err, "errors", len(errs))
+		if slices.ContainsFunc(errs, func(e kgo.FetchError) bool { return errors.Is(e.Err, kerr.UnknownTopicID) }) {
+			// As in Send: forget the old topic to follow the new one.
+			c.log.Warn("topic was recreated, joining the new one")
+			c.client.PurgeTopicsFromConsuming(c.topic)
+			c.client.AddConsumeTopics(c.topic)
+		}
+		if len(records) == 0 {
+			select { // do not spin while Kafka is unwell
+			case <-ctx.Done():
+			case <-time.After(errorPause):
+			}
+		}
+	}
 	b := Batch{Done: func(ctx context.Context) error {
 		if len(records) == 0 {
 			return nil

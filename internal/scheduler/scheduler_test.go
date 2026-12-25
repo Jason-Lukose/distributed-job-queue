@@ -248,6 +248,36 @@ func TestDeposedLeaderStops(t *testing.T) {
 	e.waitAnnounced(t, id)
 }
 
+// The lock's connection can outlive the ability to work, for example when the
+// password changes: old connections stay open and new ones are refused.
+func TestLeaderThatCannotWorkIsReplaced(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	broken, err := pgxpool.NewWithConfig(context.Background(), e.pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken.Close() // every use of the pool now fails, but the lock's connection works
+	r := env{pool: broken, store: store.New(broken)}.start(t, Config{Tick: tick, Elect: elect})
+	eventually(t, "the broken scheduler to lead", func() bool { return r.logged("became leader") > 0 })
+	e.start(t, Config{Tick: tick, Elect: elect})
+	e.waitAnnounced(t, e.submitDue(t))
+}
+
+func TestDefaultSilenceLimitIsSet(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	conn, err := New(Config{Tick: time.Second, Elect: elect}, e.pool, e.store, slog.New(slog.DiscardHandler)).elect(context.Background())
+	if err != nil || conn == nil {
+		t.Fatalf("conn=%v err=%v", conn, err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	var got string
+	if err := conn.QueryRow(context.Background(), `SHOW idle_session_timeout`).Scan(&got); err != nil || got != "16s" {
+		t.Errorf("idle_session_timeout = %q, want 16s (err %v)", got, err)
+	}
+}
+
 // A frozen or unreachable leader keeps its connection open but says nothing.
 func TestSilentLeaderIsReplaced(t *testing.T) {
 	t.Parallel()

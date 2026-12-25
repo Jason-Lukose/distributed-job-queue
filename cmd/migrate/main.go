@@ -17,7 +17,6 @@ func main() {
 		defer cancel()
 		var env app.Env
 		kafka := env.Kafka()
-		replicas := env.Int("KAFKA_REPLICATION", 1)
 		if err := env.Err(); err != nil {
 			return err
 		}
@@ -30,7 +29,7 @@ func main() {
 			return err
 		}
 		log.Info("schema is up to date")
-		if err := queue.EnsureTopic(ctx, kafka, int16(replicas)); err != nil { //nolint:gosec // a small setting
+		if err := queue.EnsureTopic(ctx, kafka); err != nil {
 			return err
 		}
 		log.Info("topic is ready", "topic", kafka.Topic)

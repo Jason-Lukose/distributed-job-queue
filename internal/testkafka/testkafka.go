@@ -83,7 +83,7 @@ func New(t *testing.T) queue.Config {
 		t.Fatalf("start Kafka (is Docker running?): %v", startErr)
 	}
 	n := counter.Add(1)
-	return queue.Config{Brokers: []string{broker}, Topic: fmt.Sprintf("jobs-%d", n), Group: fmt.Sprintf("workers-%d", n)}
+	return queue.Config{Brokers: []string{broker}, Topic: fmt.Sprintf("jobs-%d", n), Group: fmt.Sprintf("workers-%d", n), Replicas: 1}
 }
 
 // WithTopic is New, with the topic created.
@@ -92,7 +92,7 @@ func WithTopic(t *testing.T) queue.Config {
 	cfg := New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := queue.EnsureTopic(ctx, cfg, 1); err != nil {
+	if err := queue.EnsureTopic(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
 	return cfg

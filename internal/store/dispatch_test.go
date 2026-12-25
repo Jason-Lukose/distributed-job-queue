@@ -89,29 +89,86 @@ func TestDispatchDue(t *testing.T) {
 	due("replayed job")
 }
 
-func TestDispatchWaitsForBackoffAndFollowsReap(t *testing.T) {
+// Whatever puts a job back in the queue must also schedule its announcement
+// and restart the count of repeats.
+func TestRequeueSchedulesAnnouncement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, requeue := range map[string]func(*testing.T, *Store, Job){
+		"fail": func(t *testing.T, s *Store, j Job) {
+			_, err := s.Fail(ctx, j.ID, j.FencingToken, "busy", false, 300*time.Millisecond)
+			wantErr(t, err, nil)
+			if n := dispatch(t, s); n != 0 {
+				t.Error("announced before the backoff ended")
+			}
+		},
+		"release": func(t *testing.T, s *Store, j Job) { wantErr(t, s.Release(ctx, j.ID, j.FencingToken), nil) },
+		"reap": func(t *testing.T, s *Store, j Job) {
+			expireLease(t, s, j.ID)
+			_, _, err := s.Reap(ctx, 10)
+			wantErr(t, err, nil)
+		},
+		"replay": func(t *testing.T, s *Store, j Job) {
+			_, err := s.Fail(ctx, j.ID, j.FencingToken, "broken", true, 0)
+			wantErr(t, err, nil)
+			exec(t, s.pool, `UPDATE jobs SET dispatch_at = now() + interval '1 hour', dispatch_count = 9`)
+			_, err = s.Replay(ctx, "acme", j.ID)
+			wantErr(t, err, nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newStore(t)
+			submit(t, s, newJob())
+			clearOutbox(t, s)
+			job := claimOne(t, s, "w")
+			exec(t, s.pool, `UPDATE jobs SET dispatch_at = now() + interval '1 hour', dispatch_count = 9`)
+			requeue(t, s, job)
+			deadline := time.Now().Add(20 * time.Second)
+			for dispatch(t, s) != 1 {
+				if time.Now().After(deadline) {
+					t.Fatal("never announced")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if n := column[int](t, s, `SELECT dispatch_count FROM jobs`)[0]; n != 1 {
+				t.Errorf("dispatch_count = %d, want 1", n)
+			}
+		})
+	}
+}
+
+func TestDispatchSkipsUnsentAnnouncements(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
-	ctx := context.Background()
-	id := submit(t, s, newJob()).ID
-	clearOutbox(t, s)
-
-	job := claimOne(t, s, "w")
-	if _, err := s.Fail(ctx, id, job.FencingToken, "busy", false, time.Hour); err != nil {
-		t.Fatal(err)
-	}
+	submit(t, s, newJob())
+	exec(t, s.pool, `UPDATE jobs SET dispatch_at = now()`)
 	if n := dispatch(t, s); n != 0 {
-		t.Fatal("announced a retry before its backoff ended")
+		t.Error("announced a job whose last announcement is still in the outbox")
 	}
-	exec(t, s.pool, `UPDATE jobs SET run_at = now(), dispatch_at = now()`)
-	claimOne(t, s, "w")
-	expireLease(t, s, id)
-	if _, _, err := s.Reap(ctx, 10); err != nil {
-		t.Fatal(err)
-	}
-	if n := dispatch(t, s); n != 1 {
-		t.Fatal("a reaped job was not announced")
-	}
+}
+
+// A slow publisher must not hold up another one.
+func TestPublishersWorkAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	submit(t, s, newJob())
+	submit(t, s, newJob())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, err := s.PublishOutbox(ctx, 1, func(ctx context.Context, first []string) error {
+		n, err := s.PublishOutbox(ctx, 1, func(_ context.Context, second []string) error {
+			if slices.Equal(first, second) {
+				t.Error("both publishers took the same row")
+			}
+			return nil
+		})
+		if n != 1 {
+			t.Errorf("the second publisher sent %d rows, want 1", n)
+		}
+		return err
+	})
+	wantErr(t, err, nil)
 }
 
 // If Kafka loses a message, PostgreSQL still knows the job is waiting.
@@ -120,7 +177,7 @@ func TestUnclaimedJobIsSentAgain(t *testing.T) {
 	s := newStore(t)
 	submit(t, s, newJob())
 	clearOutbox(t, s) // the first announcement is lost
-	for _, want := range []float64{60, 120, 240} {
+	for _, want := range []float64{60, 120, 240, 480, 960, 960} {
 		wait := column[float64](t, s, `SELECT round(extract(epoch FROM dispatch_at - now()))::float8 FROM jobs`)[0]
 		if wait < want-10 || wait > want {
 			t.Errorf("next announcement in %.0fs, want about %.0f", wait, want)
@@ -132,6 +189,7 @@ func TestUnclaimedJobIsSentAgain(t *testing.T) {
 		if n := dispatch(t, s); n != 1 {
 			t.Fatal("a lost announcement was not sent again")
 		}
+		clearOutbox(t, s)
 	}
 	claimOne(t, s, "w")
 	exec(t, s.pool, `UPDATE jobs SET dispatch_at = now()`)

@@ -8,6 +8,8 @@ CREATE TABLE outbox (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE INDEX outbox_by_job ON outbox (job_id);
+
 ALTER TABLE jobs
     -- When the scheduler should next announce this job, if it is still queued.
     -- After an announcement this moves into the future, so a lost Kafka

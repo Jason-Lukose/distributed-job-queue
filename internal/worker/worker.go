@@ -117,7 +117,15 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 
 	// Leave now, so that other workers get this one's share while it finishes.
-	w.source.Close()
+	// Leaving can hang if Kafka is down, and must not use up the grace period.
+	left := make(chan struct{})
+	go func() { w.source.Close(); close(left) }()
+	defer func() {
+		select {
+		case <-left:
+		case <-time.After(w.cfg.StopGrace):
+		}
+	}()
 	w.log.Info("shutting down", "running", len(slots))
 	finished := make(chan struct{})
 	go func() { jobs.Wait(); close(finished) }()

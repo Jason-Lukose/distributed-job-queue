@@ -22,14 +22,12 @@ Known issues:
 - Test: `make test` (needs Docker; always runs with `-race`)
 - Lint: `make lint`
 - Everything CI runs: `make verify`; it must pass before every commit
-- Failure check: `make failure-check` (four kinds of failure, three runs each; about eight minutes)
+- Failure check: `make failure-check` (five kinds of failure, three runs each; about eight minutes)
 - After editing `.proto` files: `make generate`
 - Benchmark: Milestone 4
 - Tear down: `make down` (also deletes local data)
 
 ## Architecture
-
-Target design. Milestone 1 builds only the API, PostgreSQL, and one worker that polls PostgreSQL directly.
 
 ```text
 Client -> gRPC API -> PostgreSQL (job + outbox row, one transaction)
@@ -41,18 +39,19 @@ Client -> gRPC API -> PostgreSQL (job + outbox row, one transaction)
 
 PostgreSQL is the source of truth. Kafka only delivers work. If they disagree, PostgreSQL wins.
 
-Milestone 1: the worker process also runs the reaper loop. It moves to its own service in Milestone 2.
+The scheduler includes the reaper. Two run; one leads.
 
 Where things live:
 
 - `proto/jobqueue/v1/`: API definition; generated code in `gen/`
-- `cmd/`: one folder per binary: `api`, `worker`, `migrate`, `testserver`, and `check` (smoke and invariant checker)
-- `internal/store`: every SQL statement and state transition; `lease.go` holds what workers do
+- `cmd/`: one folder per binary: `api`, `publisher`, `scheduler`, `worker`, `migrate` (schema and Kafka topic), `testserver`, and `check` (smoke and invariant checker)
+- `internal/store`: every state transition and nearly all SQL (the leader lock is in `internal/scheduler`); `lease.go` holds what workers do, `dispatch.go` the outbox
 - `internal/api`: gRPC handlers, validation, error codes, health
-- `internal/worker`: claim loop, heartbeats, reaper loop, shutdown
+- `internal/worker`: claim loop, heartbeats, shutdown
+- `internal/queue`: all Kafka code; `internal/publisher`: outbox to Kafka; `internal/scheduler`: leader election, reaping, due jobs
 - `internal/handlers`: `checksum`, `http_callback`, `flaky`
-- `internal/testdb`: a fresh PostgreSQL database for each test
-- `migrations/`, `compose.yaml`, `Dockerfile`, `scripts/crash-check.sh`
+- `internal/testdb`, `internal/testkafka`: a fresh database or topic for each test
+- `migrations/`, `compose.yaml`, `Dockerfile`, `scripts/failure-check.sh`
 - `docs/adr/`, `docs/ACCEPTANCE.md`, `docs/results/`
 
 ## Rules that must never break
@@ -83,6 +82,9 @@ Where things live:
 4. [Idempotent submission](docs/adr/0004-idempotent-submission.md)
 5. [Attempts, crashes, and replay](docs/adr/0005-attempts-and-replay.md): a clean shutdown refunds the attempt, a crash does not
 6. [Cancellation takes effect at once](docs/adr/0006-cancellation.md)
+7. [Transactional outbox](docs/adr/0007-transactional-outbox.md)
+8. [Kafka consumer groups](docs/adr/0008-kafka-consumer-groups.md)
+9. [Scheduler leadership](docs/adr/0009-scheduler-leadership.md)
 
 ## Measured results
 

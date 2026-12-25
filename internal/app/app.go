@@ -91,5 +91,7 @@ func (e *Env) Kafka() queue.Config {
 		Brokers: strings.Split(e.String("KAFKA_BROKERS", "127.0.0.1:9092"), ","),
 		Topic:   e.String("KAFKA_TOPIC", "jobs.ready"),
 		Group:   e.String("KAFKA_GROUP", "workers"),
+
+		Replicas: int16(min(e.Int("KAFKA_REPLICATION", 1), 100)), //nolint:gosec // bounded
 	}
 }

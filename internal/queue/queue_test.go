@@ -50,7 +50,7 @@ func TestTopicSetup(t *testing.T) {
 	t.Parallel()
 	ctx, cfg := testContext(t), testkafka.New(t)
 	for range 2 { // safe to repeat
-		if err := queue.EnsureTopic(ctx, cfg, 1); err != nil {
+		if err := queue.EnsureTopic(ctx, cfg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -64,7 +64,7 @@ func TestTopicSetup(t *testing.T) {
 	if _, err := kadm.NewClient(client).CreateTopic(ctx, 3, 1, nil, other.Topic); err != nil {
 		t.Fatal(err)
 	}
-	if err := queue.EnsureTopic(ctx, other, 1); err == nil {
+	if err := queue.EnsureTopic(ctx, other); err == nil {
 		t.Error("accepted a topic with 3 partitions")
 	}
 }
@@ -136,4 +136,48 @@ func TestMalformedMessageIsSkipped(t *testing.T) {
 	if !slices.Equal(got, []string{jobID(1)}) {
 		t.Errorf("got %v", got)
 	}
+}
+
+// Kafka may lose its disk, or someone may recreate the topic. Programs that are
+// already running must carry on without a restart.
+func TestRecoversFromRecreatedTopic(t *testing.T) {
+	t.Parallel()
+	ctx, cfg := testContext(t), testkafka.WithTopic(t)
+	p, err := queue.NewProducer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	c := consumer(t, cfg)
+	receive := func(want string) {
+		t.Helper()
+		for ctx.Err() == nil {
+			batch := c.Next(ctx, 10)
+			if err := batch.Done(ctx); err != nil {
+				t.Log(err)
+			}
+			if slices.Contains(batch.JobIDs, want) {
+				return
+			}
+		}
+		t.Fatalf("never received %s", want)
+	}
+	if err := p.Send(ctx, []string{jobID(1)}); err != nil {
+		t.Fatal(err)
+	}
+	receive(jobID(1))
+
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := kadm.NewClient(client).DeleteTopic(ctx, cfg.Topic); err != nil {
+		t.Fatal(err)
+	}
+	// Send itself recreates the topic, though its first tries fail.
+	for err = p.Send(ctx, []string{jobID(2)}); err != nil && ctx.Err() == nil; err = p.Send(ctx, []string{jobID(2)}) {
+		t.Log(err)
+	}
+	receive(jobID(2))
 }

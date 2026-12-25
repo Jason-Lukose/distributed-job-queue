@@ -155,6 +155,64 @@ func TestFullWorkerStopsTakingMessages(t *testing.T) {
 	}
 }
 
+// A claimed job that has to wait for a slot would hold a lease nobody renews.
+func TestClaimsOnlyWhatFitsInFreeSlots(t *testing.T) {
+	t.Parallel()
+	s, pool := newStore(t)
+	cfg := testkafka.WithTopic(t)
+	waiting := lag(t, cfg)
+	unblock := make(chan struct{})
+	defer close(unblock)
+	start(t, consume(t, cfg), s, testConfig(), func(context.Context, store.Job) error { <-unblock; return nil })
+	busy := submit(t, s, 1, time.Minute)
+	announce(t, cfg, busy)
+	waitStatus(t, s, busy, store.StatusRunning)
+
+	// One slot of three is taken. The rest are announced in one batch.
+	var ids []string
+	for range 12 {
+		ids = append(ids, submit(t, s, 1, time.Minute))
+	}
+	announce(t, cfg, ids...)
+	eventually(t, "the free slots to fill", func() bool { return waiting() <= 10 })
+	time.Sleep(300 * time.Millisecond)
+	var running int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM jobs WHERE status = 'running'`).Scan(&running); err != nil {
+		t.Fatal(err)
+	}
+	if running != 3 {
+		t.Errorf("%d jobs claimed by a worker with 3 slots", running)
+	}
+}
+
+// Kafka being down must not eat into the time running jobs have to finish.
+func TestShutdownDoesNotWaitForKafka(t *testing.T) {
+	t.Parallel()
+	s, pool := newStore(t)
+	hung := hungSource{pollSource{pool}, make(chan struct{})}
+	defer close(hung.release)
+	id := submit(t, s, 1, time.Minute)
+	running, finish := make(chan struct{}), make(chan struct{})
+	stop := start(t, hung, s, testConfig(), func(context.Context, store.Job) error { close(running); <-finish; return nil })
+	<-running
+	stopped := make(chan struct{})
+	go func() { stop(); close(stopped) }()
+	close(finish)
+	waitStatus(t, s, id, store.StatusSucceeded)
+	select {
+	case <-stopped:
+	case <-time.After(20 * time.Second):
+		t.Fatal("shutdown waited for Kafka")
+	}
+}
+
+type hungSource struct {
+	pollSource
+	release chan struct{}
+}
+
+func (h hungSource) Close() { <-h.release }
+
 // Workers coming and going move partitions around while messages are being
 // handled. Every job must still run, and none may be recorded twice.
 func TestRebalancingLosesNothing(t *testing.T) {
