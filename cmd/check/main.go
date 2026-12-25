@@ -109,7 +109,7 @@ func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
 	}
 	fmt.Println("accepted:             ", len(ids))
 
-	var missing, unfinished, expired, callbacks int
+	var missing, unfinished, wronglyDead, expired, callbacks int
 	final := map[pb.JobStatus]int{}
 	for _, id := range ids {
 		got, err := c.finish(ctx, id)
@@ -125,6 +125,12 @@ func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
 		if got.Job.Type == "http_callback" && got.Job.Status == pb.JobStatus_JOB_STATUS_SUCCEEDED {
 			callbacks++
 		}
+		// Only flaky jobs can fail here, and only by using every attempt. Any
+		// other dead job is one that a crash should not have killed.
+		if got.Job.Status == pb.JobStatus_JOB_STATUS_DEAD &&
+			(got.Job.Type != "flaky" || got.Job.AttemptCount < got.Job.MaxAttempts) {
+			wronglyDead++
+		}
 		for _, a := range got.Attempts {
 			if a.Outcome == "lease_expired" {
 				expired++
@@ -137,6 +143,7 @@ func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
 	}
 	fmt.Println("succeeded:            ", final[pb.JobStatus_JOB_STATUS_SUCCEEDED])
 	fmt.Println("dead:                 ", final[pb.JobStatus_JOB_STATUS_DEAD])
+	fmt.Println("wrongly dead:         ", wronglyDead)
 	fmt.Println("missing:              ", missing)
 	fmt.Println("unfinished:           ", unfinished)
 	fmt.Println("leases expired:       ", expired)
@@ -145,6 +152,8 @@ func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
 	switch {
 	case missing+unfinished > 0:
 		return errors.New("accepted jobs were lost or did not finish")
+	case wronglyDead > 0:
+		return errors.New("jobs ended dead that should have been retried")
 	case after.Effects-before.Effects < callbacks:
 		return errors.New("a callback was reported as succeeded but never arrived")
 	case expectCrash && expired == 0:
