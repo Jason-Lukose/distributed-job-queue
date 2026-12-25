@@ -14,15 +14,15 @@ Known issues: none recorded
 
 ## Commands
 
-None of these exist yet. Each is created by the `PLAN.md` task shown; remove the task number once it works.
-
-- Setup: `make setup` (1.1), only needed for development outside Docker
-- Run: `make up` (1.12), needs only Docker
-- Test: `make test` (1.1), always with `-race`
-- Lint: `make lint` (1.1)
-- Everything CI runs: `make verify` (1.2)
+- Setup: `make setup` installs pinned tools into `./bin` (development only; needs Go 1.27)
+- Run: `make up`, then `make smoke` (needs only Docker)
+- Test: `make test` (needs Docker; always runs with `-race`)
+- Lint: `make lint`
+- Everything CI runs: `make verify`; it must pass before every commit
+- Crash check: `make crash-check` (three runs in parallel)
+- After editing `.proto` files: `make generate`
 - Benchmark: Milestone 4
-- Tear down: `make down` (1.12)
+- Tear down: `make down` (also deletes local data)
 
 ## Architecture
 
@@ -38,15 +38,18 @@ Client -> gRPC API -> PostgreSQL (job + outbox row, one transaction)
 
 PostgreSQL is the source of truth. Kafka only delivers work. If they disagree, PostgreSQL wins.
 
-Planned layout:
+Milestone 1: the worker process also runs the reaper loop. It moves to its own service in Milestone 2.
+
+Where things live:
 
 - `proto/jobqueue/v1/`: API definition; generated code in `gen/`
-- `cmd/api`, `cmd/worker`: one binary per service (`cmd/publisher`, `cmd/scheduler` arrive in Milestone 2)
-- `internal/store`: every SQL statement and state transition
-- `internal/api`: gRPC handlers and validation
-- `internal/worker`: claim loop, heartbeats, shutdown
+- `cmd/`: one folder per binary: `api`, `worker`, `migrate`, `testserver`, and `check` (smoke and invariant checker)
+- `internal/store`: every SQL statement and state transition; `lease.go` holds what workers do
+- `internal/api`: gRPC handlers, validation, error codes, health
+- `internal/worker`: claim loop, heartbeats, reaper loop, shutdown
 - `internal/handlers`: `checksum`, `http_callback`, `flaky`
-- `migrations/`: SQL migrations
+- `internal/testdb`: a fresh PostgreSQL database for each test
+- `migrations/`, `compose.yaml`, `Dockerfile`, `scripts/crash-check.sh`
 - `docs/adr/`, `docs/ACCEPTANCE.md`, `docs/results/`
 
 ## Rules that must never break
@@ -71,13 +74,12 @@ Planned layout:
 
 ## Decisions
 
-Agreed on 2026-12-24. ADRs are written in the task that implements each one.
-
-- Cancelling a running job takes effect at once; the worker's later result is rejected.
-- Every claim uses up an attempt, including one lost to a crash. A clean shutdown gives the attempt back.
-- `RetryJob` replays a dead job under the same ID with a fresh attempt budget; error history is kept.
-
-The other approved design choices are in `PLAN.md`.
+1. [PostgreSQL is the source of truth](docs/adr/0001-postgresql-is-the-source-of-truth.md)
+2. [Leases and fencing tokens](docs/adr/0002-leases-and-fencing-tokens.md)
+3. [At-least-once delivery](docs/adr/0003-at-least-once-delivery.md)
+4. [Idempotent submission](docs/adr/0004-idempotent-submission.md)
+5. [Attempts, crashes, and replay](docs/adr/0005-attempts-and-replay.md): a clean shutdown refunds the attempt, a crash does not
+6. [Cancellation takes effect at once](docs/adr/0006-cancellation.md)
 
 ## Measured results
 
