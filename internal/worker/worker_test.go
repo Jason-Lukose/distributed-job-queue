@@ -3,8 +3,9 @@ package worker
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
+	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,7 +20,7 @@ import (
 
 func testConfig() Config {
 	return Config{
-		ID: "test", Concurrency: 3, Lease: 2 * time.Second, Heartbeat: 100 * time.Millisecond,
+		ID: "test", Concurrency: 3, Lease: 10 * time.Second, Heartbeat: 100 * time.Millisecond,
 		Poll: 20 * time.Millisecond, ReapInterval: 50 * time.Millisecond,
 		ShutdownGrace: 10 * time.Second, StopGrace: 100 * time.Millisecond,
 		BackoffBase: time.Millisecond, BackoffMax: 10 * time.Millisecond,
@@ -48,7 +49,7 @@ func start(t *testing.T, s *store.Store, cfg Config, h handlers.Func) (stop func
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	w := New(cfg, s, map[string]handlers.Func{"test": h}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := New(cfg, s, map[string]handlers.Func{"test": h}, slog.New(slog.NewTextHandler(t.Output(), nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()
@@ -126,8 +127,10 @@ func TestConcurrencyLimit(t *testing.T) {
 func TestHeartbeatKeepsLongJob(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
+	cfg := testConfig()
+	cfg.Lease = 2 * time.Second
 	id := submit(t, s, 1, time.Minute)
-	start(t, s, testConfig(), func(context.Context, store.Job) error {
+	start(t, s, cfg, func(context.Context, store.Job) error {
 		time.Sleep(4 * time.Second) // twice the lease
 		return nil
 	})
@@ -290,7 +293,7 @@ func TestOutageLongerThanLeaseStopsHandler(t *testing.T) {
 	t.Parallel()
 	s, pool := newStoreAndPool(t)
 	cfg := testConfig()
-	cfg.Lease = time.Second
+	cfg.Lease = 2 * time.Second
 	id := submit(t, s, 1, time.Minute)
 	stopped := make(chan error, 1)
 	start(t, s, cfg, func(ctx context.Context, _ store.Job) error {
@@ -315,7 +318,6 @@ func TestResultIsRecordedAfterShortOutage(t *testing.T) {
 	t.Parallel()
 	s, pool := newStoreAndPool(t)
 	cfg := testConfig()
-	cfg.Lease = 15 * time.Second
 	id := submit(t, s, 1, time.Minute)
 	finish := make(chan struct{})
 	start(t, s, cfg, func(context.Context, store.Job) error { <-finish; return nil })
@@ -324,6 +326,47 @@ func TestResultIsRecordedAfterShortOutage(t *testing.T) {
 	close(finish)
 	time.Sleep(500 * time.Millisecond)
 	restore()
+	if job := waitStatus(t, s, id, store.StatusSucceeded); job.FencingToken != 1 {
+		t.Errorf("job was claimed %d times, want once", job.FencingToken)
+	}
+}
+
+// slowReplies returns a store whose answers from PostgreSQL arrive late.
+func slowReplies(t *testing.T, pool *pgxpool.Pool, delay time.Duration) *store.Store {
+	t.Helper()
+	cfg := pool.Config()
+	target := net.JoinHostPort(cfg.ConnConfig.Host, strconv.Itoa(int(cfg.ConnConfig.Port)))
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
+		return slowConn{conn, delay}, err
+	}
+	slow, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(slow.Close)
+	return store.New(slow)
+}
+
+type slowConn struct {
+	net.Conn
+	delay time.Duration
+}
+
+func (c slowConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	time.Sleep(c.delay)
+	return n, err
+}
+
+// A claim that PostgreSQL has committed must not be dropped because the reply
+// took longer than a heartbeat: the job would sit leased with nobody running it.
+func TestSlowClaimReplyIsNotDropped(t *testing.T) {
+	t.Parallel()
+	s, pool := newStoreAndPool(t)
+	id := submit(t, s, 1, time.Minute)
+	cfg := testConfig()
+	start(t, slowReplies(t, pool, 2*cfg.Heartbeat), cfg, func(context.Context, store.Job) error { return nil })
 	if job := waitStatus(t, s, id, store.StatusSucceeded); job.FencingToken != 1 {
 		t.Errorf("job was claimed %d times, want once", job.FencingToken)
 	}
