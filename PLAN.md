@@ -1,22 +1,22 @@
 # Plan: Milestone 1, correct on one machine
 
-**Status:** waiting for approval. No code has been written.
+**Status:** approved 2026-12-24, in progress.
 
 **Goal:** the API, PostgreSQL, and one worker process, with leases, retries, and idempotency proven by concurrency tests under the Go race detector.
 
 **Not in this milestone:** outbox, Kafka, multiple worker processes as a supported deployment, separate reaper and scheduler services (Milestone 2); Kubernetes, metrics, and tracing (Milestone 3).
 
-## Design choices to approve
+## Design choices
 
 ### Already decided
 
 | Topic | Decision |
 |---|---|
 | Cancel a running job | `cancelled` immediately. The worker learns at its next heartbeat; its result is rejected. Side effects already made are not undone. |
-| Crashes and attempts | Every claim uses an attempt, so a job that keeps crashing workers ends up `dead` instead of looping. |
+| Crashes and attempts | Every claim uses an attempt, except one released by a clean shutdown, so a job that keeps crashing workers ends up `dead` instead of looping. |
 | Replay | Same job ID, attempt count back to zero, history kept. The fencing token is **not** reset. |
 
-### Proposed
+### Approved proposals
 
 | Topic | Proposal | Why, and the downside accepted |
 |---|---|---|
@@ -24,7 +24,7 @@
 | Work source | Worker polls PostgreSQL using `FOR UPDATE SKIP LOCKED` | Milestone 1 has no Kafka. Milestone 2 replaces how the worker hears about jobs; the claim itself stays in PostgreSQL. |
 | Expired leases | The worker process runs the reaper loop for now | The reaper service is Milestone 2, but without any reaping a crash would strand a job and break rule 2. The store function moves unchanged. |
 | Stale workers | A result needs `running` status, the current token, **and** an unexpired lease | Rejects a late worker even if nobody has reclaimed the job yet. Work finished just after expiry is repeated. |
-| Clean shutdown | On `SIGTERM`, finish within a grace period, else release the job. Release uses an attempt, following the "every claim counts" decision | Simple and consistent. **Open question 1** below. |
+| Clean shutdown | On `SIGTERM`, finish within a grace period, else release the job and give the attempt back. Crashes still count | Repeated deployments cannot push a healthy long job to `dead`. The fencing token still rises. |
 | Idempotency | Unique on tenant + key; compares a hash of type and payload only | A client computing "run in 5 minutes" sends a different `run_at` on each try, which should not count as a conflict. A changed priority is silently ignored. Keys never expire; jobs without a key are allowed and not deduplicated. |
 | Payload | Opaque bytes, at most 262,144 | "256 KB" read as 256 KiB. The queue never parses payloads. |
 | Tenant | A field on each request | API authentication is a later SHOULD (Q-30). Until then the tenant is a label, **not a security boundary**, so the API binds to localhost only. |
@@ -33,10 +33,6 @@
 | Hung handlers | Heartbeats stop once the job's timeout plus a short grace period passes | A handler that ignores cancellation would otherwise hold its lease forever. |
 
 Starting defaults, all configurable: lease 30 s, heartbeat 10 s, reaper every 5 s, 5 attempts, 60 s timeout, backoff of 1 s doubling to 5 min with full jitter.
-
-### Open questions
-
-1. Should a clean shutdown give the attempt back? Counting it follows your answer literally, but repeated deployments could then push a healthy long job to `dead`. **Recommendation:** give it back on a clean release only; crashes still count. The token rises either way.
 
 ## Tool versions
 
@@ -47,7 +43,7 @@ Checked 2026-12-24 against official releases. Exact versions are pinned when fir
 | Go | 1.27.5 | M1 | Not installed on this Mac |
 | PostgreSQL | 18.7 | M1 | 19.0 is only a month old; 18 is supported until November 2030 |
 | grpc-go / protobuf / buf | 1.86.0 / 37.1 / 1.76.0 | M1 | |
-| pgx / goose | 5.11.0 / 3.30.2 | M1 | Driver / migrations |
+| pgx / goose | 5.13.0 / 3.30.2 | M1 | Driver / migrations |
 | testcontainers-go | 0.45.0 | M1 | Needs Docker running |
 | golangci-lint / gitleaks | 2.16.0 / 8.30.1 | M1 | |
 | Kafka / franz-go | 4.4.0 / 1.22.5 | M2 | |

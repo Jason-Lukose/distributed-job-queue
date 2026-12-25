@@ -7,10 +7,10 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 1 (correct on one machine), planning
-Done: requirements reviewed, tool versions checked, `PLAN.md` drafted
-Next: approval of `PLAN.md`, then task 1.1
-Known issues: no code exists yet
+Milestone: 1 (correct on one machine), in progress
+Done: requirements reviewed, tool versions checked, `PLAN.md` approved
+Next: tasks 1.1 to 1.14
+Known issues: none recorded
 
 ## Commands
 
@@ -74,10 +74,10 @@ Planned layout:
 Agreed on 2026-12-24. ADRs are written in the task that implements each one.
 
 - Cancelling a running job takes effect at once; the worker's later result is rejected.
-- Every claim uses up an attempt, including one lost to a crash.
+- Every claim uses up an attempt, including one lost to a crash. A clean shutdown gives the attempt back.
 - `RetryJob` replays a dead job under the same ID with a fresh attempt budget; error history is kept.
 
-Other design choices proposed for approval are in `PLAN.md`.
+The other approved design choices are in `PLAN.md`.
 
 ## Measured results
 
