@@ -26,7 +26,9 @@ export KUBECONFIG="$PWD/.kube/jobqueue"
 
 # The context is always named: another cluster may share the file.
 kc() { kubectl --context "kind-$CLUSTER" -n "$NS" "$@"; }
-helm_() { bin/helm --kube-context "kind-$CLUSTER" -n "$NS" "$@"; }
+# Everything it downloads is public. Docker's login helper is not needed for that
+# and can hang, so Helm gets an empty Docker configuration.
+helm_() { DOCKER_CONFIG="$PWD/.kube/no-docker-login" bin/helm --kube-context "kind-$CLUSTER" -n "$NS" "$@"; }
 say() { echo "== $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
 exists() { bin/kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; }
@@ -109,7 +111,7 @@ MONITORING=(oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
   --version "$MONITORING_VERSION" -f deploy/local/monitoring.yaml)
 
 addon_images() {
-  { bin/helm template keda "${KEDA[@]}"; bin/helm template monitoring "${MONITORING[@]}"; cat deploy/local/jaeger.yaml; } |
+  { helm_ template keda "${KEDA[@]}"; helm_ template monitoring "${MONITORING[@]}"; cat deploy/local/jaeger.yaml; } |
     grep -oE '(image: |--prometheus-config-reloader=)"?[^" ]+' | sed -E 's/^[^=]*(: |=)"?//' | sort -u
 }
 

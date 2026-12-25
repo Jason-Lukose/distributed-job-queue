@@ -1,4 +1,4 @@
-# Acceptance: Milestones 1 to 3, priorities, and tenant limits
+# Acceptance: Milestones 1 to 4
 
 Each requirement and the check that proves it. `make verify` runs every Go test with the race detector. Requirements from later milestones are added when they are built.
 
@@ -37,6 +37,14 @@ Each requirement and the check that proves it. `make verify` runs every Go test 
 | Q-26 | Metrics and a dashboard | `store: TestEveryRequiredMetricIsExported`; `scheduler: TestOnlyLeaderReportsQueue`; `api: TestRequestsAreTimed`; `make k8s-open` |
 | Q-27 | One trace from the API to the handler | `tracing: TestOneTraceFromSubmitToHandler` |
 | Q-28 | Alerts for old waiting jobs and dead jobs | `make alerts`; `make k8s-alert-check` |
+| F-1 | Half of the workers are killed; their jobs run again within two leases (60 s) | `make failure-check` (`workers`) |
+| F-2 | Kafka is down for 60 seconds; submissions continue and the backlog clears | `make failure-check` (`kafka`) |
+| F-3 | PostgreSQL is killed and restarted; calls fail, and none falsely succeeds | `make failure-check` (`postgres`); `api: TestDatabaseOutageIsNeverFalseSuccess` |
+| F-4 | A worker frozen past its lease has its late work refused | `make failure-check` (`pause`); `store: TestFencingRejectsWorkerAfterReclaim` |
+| F-5 | Every Kafka message arrives twice; each job has one recorded completion | `make failure-check` (`duplicates`); `worker: TestDuplicateMessageRunsOnce` |
+| F-6 | A new version is deployed under load, from the previous release | `make k8s-upgrade-check` |
+| Backlog | A long queue does not slow each submission or claim ([why](adr/0015-index-for-the-scheduler-only.md)) | `store: TestBacklogDoesNotSlowEachJob`; `make bench RATE=6000 FOR=30s` |
+| Load generator | A slow server cannot hide by slowing the load down | `loadgen: TestSlowServerDoesNotSlowTheSchedule` |
 | G-02 | One documented command from a clean clone | Manual: clone, `make up`, `make smoke`; also `make setup`, `make k8s-up`, `make k8s-smoke` |
 | G-03 | CI on every pull request | `.github/workflows/ci.yml`; [a badly formatted pull request fails](https://github.com/Jason-Lukose/distributed-job-queue/pull/2) |
 | G-05 | No secrets in Git | `make secrets`, also run in CI |
