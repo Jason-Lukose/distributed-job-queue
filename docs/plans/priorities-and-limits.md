@@ -1,6 +1,6 @@
 # Plan: priorities and tenant limits
 
-**Status:** approved 2026-12-25 with both recommendations; built. [Results](../results/2026-12-25-priorities-and-limits.md).
+**Status:** approved 2026-12-25 with both recommendations; merged the same day. [Results](../results/2026-12-25-priorities-and-limits.md).
 
 **Goal:** urgent jobs start sooner without starving the rest, and no tenant can take over the system.
 
