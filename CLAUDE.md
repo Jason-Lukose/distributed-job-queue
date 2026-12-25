@@ -7,10 +7,13 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 1 (correct on one machine), in progress
-Done: requirements reviewed, tool versions checked, `PLAN.md` approved
-Next: tasks 1.1 to 1.14
-Known issues: none recorded
+Milestone: 1 (correct on one machine), built; waiting for Jason's review and the design quiz
+Done: tasks 1.1 to 1.14; acceptance checks passed from a fresh clone
+Next: Milestone 2 (outbox, Kafka, multiple workers, reaper and scheduler services), only after approval
+Known issues:
+- Stale results are counted in memory only until metrics arrive (Q-26)
+- Priority is stored but does not affect order yet (Q-16)
+- To settle in Milestone 2: Kafka lag will not include running jobs, because offsets are committed at claim time
 
 ## Commands
 
@@ -61,7 +64,7 @@ Where things live:
 
 ## Conventions
 
-- **State changes:** only `internal/store` changes job state. Each transition is one guarded SQL statement or transaction that checks the current status; a worker's transition also checks the fencing token and an unexpired lease.
+- **State changes:** only `internal/store` changes job state. Each transition is one guarded SQL statement or transaction (`lockThenQuery` when it depends on a lease or attempt row) that checks the current status; a worker's transition also checks the fencing token and an unexpired lease.
 - **Time:** leases and due times use the PostgreSQL clock, never a worker's clock.
 - **Errors:** wrap with `%w`; handlers mark an error permanent or temporary; unknown errors are temporary. gRPC codes are mapped in one place.
 - **Logs:** structured `slog`, with job ID and fencing token. Never log payloads, idempotency keys, or credentials.
@@ -83,7 +86,8 @@ Where things live:
 
 ## Measured results
 
-None yet. Never write an estimate here.
+Never write an estimate here. No performance figures yet.
 
 | Metric | Value | Date | Raw output |
 |---|---|---|---|
+| Accepted jobs lost when the only worker is killed (3 runs of 300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m1-crash-check.md) |

@@ -1,6 +1,6 @@
 # Plan: Milestone 1, correct on one machine
 
-**Status:** approved 2026-12-24, in progress.
+**Status:** built 2026-12-24; waiting for Jason's review.
 
 **Goal:** the API, PostgreSQL, and one worker process, with leases, retries, and idempotency proven by concurrency tests under the Go race detector.
 
