@@ -19,6 +19,14 @@ FROM base AS worker
 COPY --from=build /out/worker /app
 ENTRYPOINT ["/app"]
 
+FROM base AS publisher
+COPY --from=build /out/publisher /app
+ENTRYPOINT ["/app"]
+
+FROM base AS scheduler
+COPY --from=build /out/scheduler /app
+ENTRYPOINT ["/app"]
+
 FROM base AS migrate
 COPY --from=build /out/migrate /app
 ENTRYPOINT ["/app"]

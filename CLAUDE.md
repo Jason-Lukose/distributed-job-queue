@@ -7,9 +7,9 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 2 (distributed), planning
+Milestone: 2 (distributed), in progress; the plan was approved 2026-12-24
 Done: Milestone 1, merged 2026-12-24; acceptance checks passed from a fresh clone
-Next: approval of `PLAN.md`, then task 2.1. The Milestone 1 design quiz is still owed
+Next: finish `PLAN.md`. The Milestone 1 design quiz is still owed and joins the Milestone 2 one
 Known issues:
 - Stale results are counted in memory only until metrics arrive (Q-26)
 - Priority is stored but does not affect order yet (Q-16)
@@ -22,7 +22,7 @@ Known issues:
 - Test: `make test` (needs Docker; always runs with `-race`)
 - Lint: `make lint`
 - Everything CI runs: `make verify`; it must pass before every commit
-- Crash check: `make crash-check` (three runs in parallel)
+- Failure check: `make failure-check` (four kinds of failure, three runs each; about eight minutes)
 - After editing `.proto` files: `make generate`
 - Benchmark: Milestone 4
 - Tear down: `make down` (also deletes local data)

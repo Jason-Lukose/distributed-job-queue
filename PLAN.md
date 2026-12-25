@@ -1,6 +1,6 @@
 # Plan: Milestone 2, distributed
 
-**Status:** waiting for approval. No Milestone 2 code has been written.
+**Status:** approved 2026-12-24, in progress.
 
 **Goal:** jobs reach many workers through Kafka, and no accepted job is lost when a worker, the publisher, the scheduler, or Kafka itself stops.
 
@@ -37,10 +37,10 @@ A Kafka message is only a hint: "this job may be ready." It carries the job ID a
 | Kafka client | `franz-go` 1.22.5 against Kafka 4.4.0 | Pure Go, actively released. |
 | Local Kafka | One broker, one copy of the data | Enough here because PostgreSQL can recreate every message. It says nothing about broker failover. |
 
-### Open questions
+### Decided on 2026-12-24
 
-1. **Consumer groups or share groups?** In a consumer group, each partition belongs to one worker, so a job can wait behind a worker full of long jobs while others are idle. Share groups, production-ready since Kafka 4.2, hand out messages one by one and avoid this. **Recommendation:** consumer groups. Your requirements (offset commits, partition sizing) assume them, and they are what interviewers are likely to ask about. The 60 s resend limits the wait, since the second message can land on another worker's partition. An ADR will record the alternative.
-2. **Priorities (Q-16) and per-tenant limits (Q-17): now or later?** Both are SHOULD items. **Recommendation:** after Milestone 3, when the MVP is complete. Neither forces a redesign: priorities add topics, and limits add a check at claim time.
+1. **Consumer groups, not share groups.** In a consumer group, each partition belongs to one worker, so a job can wait behind a worker full of long jobs while others are idle. Share groups hand out messages one by one and avoid this, but the requirements assume offsets and partitions. The 60 s resend limits the wait, since the second message can land on another worker's partition. See ADR 8.
+2. **Priorities (Q-16) and per-tenant limits (Q-17) come after Milestone 3**, when the MVP is complete. Neither forces a redesign.
 
 ### A consequence for Milestone 3
 

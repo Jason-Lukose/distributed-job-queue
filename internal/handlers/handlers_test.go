@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -116,17 +117,17 @@ func TestHTTPCallbackRepeatedKeyHasOneEffect(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	resp, err := http.Get(srv.URL + "/stats") //nolint:noctx // test
+	resp, err := http.Get(srv.URL + "/accepted") //nolint:noctx // test
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	var got testserver.Stats
+	var got testserver.Accepted
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if want := (testserver.Stats{Requests: 4, Effects: 1}); got != want {
-		t.Errorf("stats = %+v, want %+v", got, want)
+	if want := (testserver.Accepted{j.ID: 3}); !maps.Equal(got, want) {
+		t.Errorf("accepted = %v, want %v", got, want)
 	}
 }
 

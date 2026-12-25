@@ -162,7 +162,9 @@ func requestHash(jobType string, payload []byte) []byte {
 	return h.Sum(nil)
 }
 
-// Submit stores a job. When it returns nil the job is committed. If the tenant
+// Submit stores a job and, if it can run now, its outbox row, in one statement
+// and so one transaction. A delayed job gets its row from DispatchDue when it
+// is due. When Submit returns nil the job is committed. If the tenant
 // already used the idempotency key, it returns the original job and true.
 func (s *Store) Submit(ctx context.Context, n NewJob) (Job, bool, error) {
 	hash := requestHash(n.Type, n.Payload)
@@ -178,12 +180,19 @@ func (s *Store) Submit(ctx context.Context, n NewJob) (Job, bool, error) {
 	// A concurrent insert of the same key makes this statement wait for the
 	// other to commit, so the SELECT below is certain to see that row.
 	job, err := s.queryJob(ctx, `
-		INSERT INTO jobs (tenant_id, type, payload, idempotency_key, request_hash,
-		                  priority, max_attempts, run_at, timeout_ms)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, now()), $9)
-		ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-		RETURNING `+jobColumns,
-		n.TenantID, n.Type, payload, key, hash, n.Priority, n.MaxAttempts, n.RunAt, n.Timeout.Milliseconds())
+		WITH job AS (
+			INSERT INTO jobs (tenant_id, type, payload, idempotency_key, request_hash,
+			                  priority, max_attempts, run_at, timeout_ms, dispatch_at, dispatch_count)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, now()), $9,
+			        CASE WHEN $8::timestamptz > now() THEN $8 ELSE now() + $10::interval END,
+			        CASE WHEN $8::timestamptz > now() THEN 0 ELSE 1 END)
+			ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+			RETURNING *
+		), announcement AS (
+			INSERT INTO outbox (job_id) SELECT id FROM job WHERE run_at <= now()
+		)
+		SELECT `+jobColumns+` FROM job`,
+		n.TenantID, n.Type, payload, key, hash, n.Priority, n.MaxAttempts, n.RunAt, n.Timeout.Milliseconds(), resendAfter)
 	if err == nil {
 		return job, false, nil
 	}
@@ -287,7 +296,7 @@ func (s *Store) Cancel(ctx context.Context, tenantID, id string) (Job, error) {
 func (s *Store) Replay(ctx context.Context, tenantID, id string) (Job, error) {
 	job, err := s.queryJob(ctx, `
 		UPDATE jobs SET status = 'queued', attempt_count = 0, run_at = clock_timestamp(),
-			finished_at = NULL, updated_at = clock_timestamp()
+			dispatch_at = clock_timestamp(), dispatch_count = 0, finished_at = NULL, updated_at = clock_timestamp()
 		WHERE id = $1 AND tenant_id = $2 AND status = 'dead'
 		RETURNING `+jobColumns, id, tenantID)
 	if err == nil {

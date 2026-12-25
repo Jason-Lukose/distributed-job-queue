@@ -7,6 +7,9 @@ x-db: &db
   PGSSLMODE: disable
   PGPASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
 
+x-kafka: &kafka
+  KAFKA_BROKERS: kafka:9092
+
 services:
   postgres:
     image: postgres:18.7-alpine
@@ -21,12 +24,38 @@ services:
       timeout: 3s
       retries: 60
 
+  # One broker holding one copy of each message. That is enough locally because
+  # PostgreSQL can recreate any message. The image ignores its built-in defaults
+  # once any setting is given, so all of them are listed.
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    healthcheck:
+      test: [CMD-SHELL, "nc -z localhost 9092"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  # Prepares the database schema and the Kafka topic, then exits.
   migrate:
     image: jobqueue-migrate:local
     build: { context: ., target: migrate }
-    environment: *db
+    environment: { <<: [*db, *kafka] }
     depends_on:
       postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
 
   api:
     image: jobqueue-api:local
@@ -40,14 +69,35 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  publisher:
+    image: jobqueue-publisher:local
+    build: { context: ., target: publisher }
+    environment: { <<: [*db, *kafka] }
+    restart: unless-stopped
+    stop_grace_period: 35s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # One leads; the other takes over if it stops.
+  scheduler:
+    image: jobqueue-scheduler:local
+    build: { context: ., target: scheduler }
+    environment: *db
+    deploy: { replicas: 2 }
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
   worker:
     image: jobqueue-worker:local
     build: { context: ., target: worker }
     environment:
-      <<: *db
+      <<: [*db, *kafka]
       CALLBACK_ALLOWLIST: testserver:8080
       WORKER_LEASE: ${WORKER_LEASE:-30s}
       WORKER_HEARTBEAT: ${WORKER_HEARTBEAT:-10s}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-8}
+    deploy: { replicas: 4 }
     restart: unless-stopped
     # Longer than the worker's own shutdown and stop grace periods together.
     stop_grace_period: 60s

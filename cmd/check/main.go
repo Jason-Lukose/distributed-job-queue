@@ -99,17 +99,14 @@ func (c checker) smoke(ctx context.Context) error {
 
 // load submits a mix of jobs and accounts for every one that was accepted.
 func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
-	before, err := c.effects(ctx)
-	if err != nil {
-		return err
-	}
 	ids, err := c.submitMany(ctx, n)
 	if err != nil {
 		return err
 	}
 	fmt.Println("accepted:             ", len(ids))
 
-	var missing, unfinished, wronglyDead, expired, callbacks int
+	var missing, unfinished, wronglyDead, expired int
+	var callbacks []string // jobs reported as delivered
 	final := map[pb.JobStatus]int{}
 	for _, id := range ids {
 		got, err := c.finish(ctx, id)
@@ -123,7 +120,7 @@ func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
 		}
 		final[got.Job.Status]++
 		if got.Job.Type == "http_callback" && got.Job.Status == pb.JobStatus_JOB_STATUS_SUCCEEDED {
-			callbacks++
+			callbacks = append(callbacks, id)
 		}
 		// Only flaky jobs can fail here, and only by using every attempt. Any
 		// other dead job is one that a crash should not have killed.
@@ -137,9 +134,17 @@ func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
 			}
 		}
 	}
-	after, err := c.effects(ctx)
+	accepted, err := c.accepted(ctx)
 	if err != nil {
 		return err
+	}
+	var undelivered, repeats int
+	for _, id := range callbacks {
+		if n := accepted[id]; n == 0 {
+			undelivered++
+		} else {
+			repeats += n - 1
+		}
 	}
 	fmt.Println("succeeded:            ", final[pb.JobStatus_JOB_STATUS_SUCCEEDED])
 	fmt.Println("dead:                 ", final[pb.JobStatus_JOB_STATUS_DEAD])
@@ -147,14 +152,14 @@ func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
 	fmt.Println("missing:              ", missing)
 	fmt.Println("unfinished:           ", unfinished)
 	fmt.Println("leases expired:       ", expired)
-	fmt.Printf("callbacks:             %d succeeded, %d effects, %d requests\n",
-		callbacks, after.Effects-before.Effects, after.Requests-before.Requests)
+	fmt.Printf("callbacks:             %d succeeded, %d never arrived, %d repeated\n",
+		len(callbacks), undelivered, repeats)
 	switch {
 	case missing+unfinished > 0:
 		return errors.New("accepted jobs were lost or did not finish")
 	case wronglyDead > 0:
 		return errors.New("jobs ended dead that should have been retried")
-	case after.Effects-before.Effects < callbacks:
+	case undelivered > 0:
 		return errors.New("a callback was reported as succeeded but never arrived")
 	case expectCrash && expired == 0:
 		return errors.New("no lease expired, so the crash interrupted nothing and this run proves nothing")
@@ -174,7 +179,7 @@ func (c checker) submitMany(ctx context.Context, n int) ([]string, error) {
 		limit <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-limit }()
-			kind, payload := "flaky", fmt.Sprintf(`{"seed":%d,"fail_rate":0.2,"duration_ms":300}`, i)
+			kind, payload := "flaky", fmt.Sprintf(`{"seed":%d,"fail_rate":0.2,"duration_ms":1000}`, i)
 			switch i % 3 {
 			case 1:
 				kind, payload = "checksum", fmt.Sprintf(`{"seed":%d,"size_bytes":33554432}`, i)
@@ -221,12 +226,13 @@ func (c checker) finish(ctx context.Context, id string) (*pb.GetJobResponse, err
 	}
 }
 
-func (c checker) effects(ctx context.Context) (testserver.Stats, error) {
-	var s testserver.Stats
+// accepted asks the test server which callbacks reached it.
+func (c checker) accepted(ctx context.Context) (testserver.Accepted, error) {
+	var s testserver.Accepted
 	// The final count is still wanted if the wait for jobs ran out of time.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.callback+"/stats", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.callback+"/accepted", nil)
 	if err != nil {
 		return s, err
 	}

@@ -83,10 +83,14 @@ down: ## Stop the system and delete its local data
 images:
 	docker compose --profile tools build
 
-.PHONY: crash-check
-crash-check: images ## Kill the worker mid-job in three separate runs; no job may be lost
-	$(MAKE) -j 3 crash-run-1 crash-run-2 crash-run-3
+RUNS ?= 3
 
-# Output is held and printed whole, so parallel runs do not mix.
-crash-run-%:
-	@out="$$(scripts/crash-check.sh $* 2>&1)"; code=$$?; printf '\n== crash run %s ==\n%s\n' "$*" "$$out"; exit $$code
+.PHONY: failure-check
+failure-check: images ## Break each part of the system under load; no job may be lost
+	@for run in $$(seq 1 $(RUNS)); do \
+		$(MAKE) --no-print-directory -j 2 RUN=$$run fail-workers fail-kafka fail-scheduler fail-publisher || exit 1; \
+	done
+
+# Output is held and printed whole, so parallel checks do not mix.
+fail-%:
+	@out="$$(scripts/failure-check.sh $* $(RUN) 2>&1)"; code=$$?; printf '\n== %s, run %s ==\n%s\n' "$*" "$(RUN)" "$$out"; exit $$code
