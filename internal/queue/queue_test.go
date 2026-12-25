@@ -181,3 +181,41 @@ func TestRecoversFromRecreatedTopic(t *testing.T) {
 	}
 	receive(jobID(2))
 }
+
+// If the last commit of a quiet topic failed and nobody tried again, finished
+// work would count as waiting until the next message, and mislead autoscaling.
+func TestFailedCommitIsRetried(t *testing.T) {
+	t.Parallel()
+	ctx, cfg := testContext(t), testkafka.WithTopic(t)
+	send(t, cfg, jobID(1))
+	c := consumer(t, cfg)
+	batch := c.Next(ctx, 10)
+	dead, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := batch.Done(dead); err == nil {
+		t.Fatal("the commit was meant to fail")
+	}
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	committed := func() (n int64) {
+		offsets, err := kadm.NewClient(client).FetchOffsets(ctx, cfg.Group)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offsets.Each(func(o kadm.OffsetResponse) { n += max(o.At, 0) })
+		return n
+	}
+	if n := committed(); n != 0 {
+		t.Fatalf("committed %d messages too early", n)
+	}
+	// No new message arrives.
+	idle, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	c.Next(idle, 10)
+	if n := committed(); n != 1 {
+		t.Errorf("committed %d messages, want 1", n)
+	}
+}

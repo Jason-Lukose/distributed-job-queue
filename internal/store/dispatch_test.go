@@ -156,8 +156,8 @@ func TestPublishersWorkAtTheSameTime(t *testing.T) {
 	submit(t, s, newJob())
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	_, err := s.PublishOutbox(ctx, 1, func(ctx context.Context, first []string) error {
-		n, err := s.PublishOutbox(ctx, 1, func(_ context.Context, second []string) error {
+	_, err := s.PublishOutbox(ctx, 1, func(ctx context.Context, first []Announcement) error {
+		n, err := s.PublishOutbox(ctx, 1, func(_ context.Context, second []Announcement) error {
 			if slices.Equal(first, second) {
 				t.Error("both publishers took the same row")
 			}
@@ -204,11 +204,11 @@ func TestPublishOutboxKeepsRowsUntilSent(t *testing.T) {
 	ctx := context.Background()
 	id := submit(t, s, newJob()).ID
 	boom := errors.New("kafka is down")
-	_, err := s.PublishOutbox(ctx, 10, func(context.Context, []string) error { return boom })
+	_, err := s.PublishOutbox(ctx, 10, func(context.Context, []Announcement) error { return boom })
 	wantErr(t, err, boom)
-	var got []string
-	n, err := s.PublishOutbox(ctx, 10, func(_ context.Context, ids []string) error { got = ids; return nil })
-	if err != nil || n != 1 || !slices.Equal(got, []string{id}) {
+	var got []Announcement
+	n, err := s.PublishOutbox(ctx, 10, func(_ context.Context, batch []Announcement) error { got = batch; return nil })
+	if err != nil || n != 1 || !slices.Equal(got, []Announcement{{JobID: id}}) {
 		t.Fatalf("n=%d sent=%v err=%v", n, got, err)
 	}
 	if left := outbox(t, s); len(left) != 0 {

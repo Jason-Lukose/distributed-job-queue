@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testdb"
 )
@@ -304,8 +305,8 @@ func TestFencingRejectsWorkerAfterReclaim(t *testing.T) {
 	_, err := s.Fail(ctx, old.ID, old.FencingToken, "x", true, 0)
 	wantErr(t, err, ErrStaleLease)
 	wantErr(t, s.Release(ctx, old.ID, old.FencingToken), ErrStaleLease)
-	if got := s.StaleResults(); got != 3 {
-		t.Errorf("counted %d stale results, want 3", got)
+	if got := testutil.ToFloat64(s.metrics.stale); got != 3 {
+		t.Errorf("counted %v stale results, want 3", got)
 	}
 
 	if err := s.Complete(ctx, current.ID, current.FencingToken); err != nil {

@@ -7,13 +7,12 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 3 (Kubernetes), planning
+Milestone: 3 (Kubernetes), in progress; the plan was approved 2026-12-24
 Done: Milestones 1 and 2, merged 2026-12-24; acceptance checks passed from fresh clones
-Next: approval of `PLAN.md`, then task 3.1. The design quiz for Milestones 1 and 2 is still owed
+Next: finish `PLAN.md`. The design quiz for Milestones 1 and 2 is still owed
 Known issues:
-- Stale results are counted in memory only until metrics arrive (Q-26)
 - Priority is stored but does not affect order yet (Q-16); it and tenant limits (Q-17) come after Milestone 3
-- For Milestone 3: Kafka lag will not include running jobs, because offsets are committed at claim time; and a failed offset commit is not retried, so lag can stay too high
+- For Milestone 3: Kafka lag will not include running jobs, because offsets are committed at claim time
 
 ## Commands
 

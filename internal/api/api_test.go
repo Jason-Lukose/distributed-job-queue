@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -29,6 +32,7 @@ type fixture struct {
 	health healthpb.HealthClient
 	pool   *pgxpool.Pool
 	store  *store.Store
+	reg    *prometheus.Registry
 }
 
 func setup(t *testing.T) fixture {
@@ -38,7 +42,8 @@ func setup(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	s := store.New(pool)
-	srv := NewServer(s, []string{"checksum", "flaky"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	reg := prometheus.NewRegistry()
+	srv := NewServer(s, []string{"checksum", "flaky"}, slog.New(slog.NewTextHandler(io.Discard, nil)), reg)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
@@ -48,7 +53,7 @@ func setup(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	return fixture{pb.NewJobQueueServiceClient(conn), healthpb.NewHealthClient(conn), pool, s}
+	return fixture{pb.NewJobQueueServiceClient(conn), healthpb.NewHealthClient(conn), pool, s, reg}
 }
 
 func request(edit func(*pb.SubmitJobRequest)) *pb.SubmitJobRequest {
@@ -264,5 +269,21 @@ func TestDatabaseOutageIsNeverFalseSuccess(t *testing.T) {
 		if _, err := c.GetJob(ctx, &pb.GetJobRequest{TenantId: "acme", JobId: id}); err != nil {
 			t.Fatalf("accepted job %s: %v", id, err)
 		}
+	}
+}
+
+func TestRequestsAreTimed(t *testing.T) {
+	t.Parallel()
+	c, ctx := setup(t), context.Background()
+	_, err := c.SubmitJob(ctx, request(nil))
+	wantCode(t, "valid", err, codes.OK)
+	_, err = c.SubmitJob(ctx, request(func(r *pb.SubmitJobRequest) { r.Type = "" }))
+	wantCode(t, "invalid", err, codes.InvalidArgument)
+	if _, err := c.health.Check(ctx, &healthpb.HealthCheckRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	// One series each for OK and InvalidArgument, and none for health checks.
+	if n, err := testutil.GatherAndCount(c.reg, "jobqueue_api_request_seconds"); err != nil || n != 2 {
+		t.Errorf("%d series, want 2 (err %v)", n, err)
 	}
 }

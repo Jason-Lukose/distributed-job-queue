@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Jason-Lukose/distributed-job-queue/internal/ops"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testdb"
@@ -102,8 +103,8 @@ func TestCrashAfterSendResends(t *testing.T) {
 	s, pool := newStore(t)
 	id := submit(t, s, 1)[0]
 	r := &recorder{}
-	_, err := s.PublishOutbox(context.Background(), 10, func(ctx context.Context, ids []string) error {
-		if err := r.Send(ctx, ids); err != nil {
+	_, err := s.PublishOutbox(context.Background(), 10, func(ctx context.Context, batch []store.Announcement) error {
+		if err := r.Send(ctx, []string{batch[0].JobID}); err != nil {
 			return err
 		}
 		testdb.Cut(t, pool)()
@@ -192,4 +193,38 @@ func TestKafkaDownKeepsRows(t *testing.T) {
 	if !slices.Equal(got, ids) {
 		t.Errorf("Kafka received %d jobs, want the 20 submitted", len(got))
 	}
+}
+
+type stuck struct{ release chan struct{} }
+
+func (s stuck) Send(context.Context, []string) error { <-s.release; return nil }
+
+func TestHealth(t *testing.T) {
+	t.Parallel()
+	s, pool := newStore(t)
+	run := func(sender Sender) (*Publisher, func()) {
+		p := New(s, sender, 10*time.Millisecond, 10*time.Millisecond, slog.New(slog.DiscardHandler))
+		p.pulse = ops.NewPulse(2 * time.Second)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { p.Run(ctx); close(done) }()
+		return p, func() { cancel(); <-done }
+	}
+
+	// Restarting cannot fix a database outage, so it is not unhealthy.
+	restore := testdb.Cut(t, pool)
+	p, stop := run(&recorder{})
+	time.Sleep(3 * time.Second)
+	if err := p.Health(); err != nil {
+		t.Errorf("unhealthy because PostgreSQL is down: %v", err)
+	}
+	stop()
+	restore()
+
+	submit(t, s, 1)
+	hung := stuck{make(chan struct{})}
+	p, stop = run(hung)
+	defer stop()
+	defer close(hung.release)
+	eventually(t, "the hang to be noticed", func() bool { return p.Health() != nil })
 }

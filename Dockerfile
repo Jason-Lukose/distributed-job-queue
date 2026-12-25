@@ -10,6 +10,8 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
 
 # One image per service, holding one binary and no shell, run as a non-root user.
 FROM gcr.io/distroless/static-debian13:nonroot AS base
+# Metrics and health checks, reachable from other containers.
+ENV OPS_ADDR=:9090
 
 FROM base AS api
 COPY --from=build /out/api /app

@@ -1,6 +1,6 @@
 # Plan: Milestone 3, Kubernetes
 
-**Status:** draft, waiting for approval.
+**Status:** approved 2026-12-24, in progress.
 
 **Goal:** one command installs the whole system on a local Kubernetes cluster, where workers scale with the work, and dashboards, traces, and alerts show what it is doing. This completes the MVP.
 
@@ -36,10 +36,10 @@ kind cluster
 | PostgreSQL and Kafka | Simple single copies in a separate local chart. The main chart takes their addresses as settings | Production would use managed services or operators. This says nothing about database failover. |
 | gRPC balancing | A headless service, with the client spreading calls | gRPC keeps one connection open, so a normal service would send all calls to one pod. |
 
-## Decisions for you
+## Decided on 2026-12-24
 
-1. **Which monitoring setup?** **Recommendation:** the community `kube-prometheus-stack` chart. It is what many teams run, and it includes Prometheus, Alertmanager, and Grafana. It is heavy, so its unused parts will be switched off. The alternative is hand-written manifests: lighter, but less like real use.
-2. **When to do the SHOULD items?** **Recommendation:** right after this milestone, before load testing, add priorities (Q-16) and tenant limits (Q-17), because both change how jobs are claimed and so change the numbers. Do login and TLS (Q-30) before the cloud demo. The dashboard page (Q-22) comes last, since Grafana and the API cover most of it.
+1. **Monitoring:** the community `kube-prometheus-stack` chart, with unused parts switched off.
+2. **SHOULD items:** priorities (Q-16) and tenant limits (Q-17) right after this milestone, before load testing, because they change how jobs are claimed. Login and TLS (Q-30) before the cloud demo. The dashboard page (Q-22) last.
 
 ## Tasks
 
@@ -47,9 +47,9 @@ Each task is finished only when its proof passes. Test names are what will be cr
 
 | # | Task | Covers | Proof |
 |---|---|---|---|
-| 3.1 | Metrics and health endpoint in every service, on a separate port | Q-26 | `metrics: TestEveryRequiredMetricIsExported` runs jobs that succeed, retry, die, lose a lease, and finish late, then checks each number; `scheduler: TestOnlyLeaderReportsQueue`; health tests with a stuck loop and with PostgreSQL down |
-| 3.2 | Tracing from `SubmitJob` to the handler | Q-27 | `TestOneTraceFromSubmitToHandler` through real Kafka, including a retry and a delayed job |
-| 3.3 | Retry failed offset commits, so lag stays true | Q-25 | `worker: TestFailedCommitIsRetried`: lag reaches 0 without a new message |
+| 3.1 | Metrics and health endpoint in every service, on a separate port | Q-26 | `store: TestEveryRequiredMetricIsExported` runs jobs that succeed, retry, die, lose a lease, and finish late, then checks each number; `scheduler: TestOnlyLeaderReportsQueue`; health tests with a stuck loop and with PostgreSQL down |
+| 3.2 | Tracing from `SubmitJob` to the handler | Q-27 | `tracing: TestOneTraceFromSubmitToHandler` through real Kafka, including a retry and a delayed job |
+| 3.3 | Retry failed offset commits, so lag stays true | Q-25 | `queue: TestFailedCommitIsRetried`: lag reaches 0 without a new message |
 | 3.4 | Helm chart: four services, migration job, probes, resource requests, disruption budgets, non-root with a read-only disk | Q-23, Q-24 | `helm lint` and `kubeconform` in `make verify`; a test that every pod sets the required fields |
 | 3.5 | Local cluster: kind, add-ons, `make k8s-up`, `make k8s-smoke`, `make k8s-down` | Q-24 | `make k8s-up && make k8s-smoke` from a fresh clone |
 | 3.6 | Autoscaling with KEDA | Q-25 | `make k8s-scale-check`: a burst of jobs raises workers from 2; busy workers stay while lag is 0; workers return to 2; no lease expires and no attempt is wasted |

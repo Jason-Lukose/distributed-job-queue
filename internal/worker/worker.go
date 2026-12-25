@@ -10,9 +10,13 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/Jason-Lukose/distributed-job-queue/internal/handlers"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/tracing"
 )
 
 // Reasons a running handler is told to stop.
@@ -178,6 +182,12 @@ func (w *Worker) execute(job store.Job, leaseEnds time.Time) {
 	defer stop(nil)
 	ctx, cancel := context.WithTimeoutCause(stopCtx, job.Timeout, errTimeout)
 	defer cancel()
+	ctx, span := tracing.Start(ctx, job.TraceParent, "run "+job.Type, trace.SpanKindConsumer,
+		attribute.String("job.id", job.ID), attribute.Int64("job.fencing_token", job.FencingToken),
+		attribute.Int("job.attempt", int(job.AttemptCount)))
+	if id := span.SpanContext().TraceID(); id.IsValid() {
+		log = log.With("trace", id.String())
+	}
 
 	result := make(chan error, 1)
 	go func() { result <- w.call(ctx, job) }()
@@ -190,6 +200,7 @@ func (w *Worker) execute(job store.Job, leaseEnds time.Time) {
 		select {
 		case err := <-result:
 			w.record(ctx, job, err, leaseEnds, log)
+			tracing.End(span, err)
 			return
 		case <-beat.C:
 			leaseEnds = w.beat(job, leaseEnds, stop, log)
@@ -203,6 +214,7 @@ func (w *Worker) execute(job store.Job, leaseEnds time.Time) {
 			log.Error("handler ignored its stop signal", "reason", context.Cause(ctx))
 			// Give the job up now instead of holding its lease forever.
 			w.record(ctx, job, context.Cause(ctx), leaseEnds, log)
+			tracing.End(span, context.Cause(ctx))
 			<-result //nolint:errcheck // too late to record; this only holds the slot
 			return
 		}
