@@ -1,0 +1,80 @@
+// Package app holds the start-up code shared by the binaries.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Main runs a service until it returns or receives SIGINT or SIGTERM.
+func Main(name string, run func(context.Context, *slog.Logger) error) {
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", name)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	err := run(ctx, log)
+	stop()
+	if err != nil {
+		log.Error("stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+// OpenDB connects using the standard PGHOST, PGUSER, PGPASSWORD, and related
+// variables. It does not wait for the server to be reachable.
+func OpenDB(ctx context.Context, maxConns int32) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig("")
+	if err != nil {
+		// The parse error can quote connection settings, so it is not shown.
+		return nil, errors.New("invalid PG* environment variables")
+	}
+	cfg.MaxConns = maxConns
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+// Env reads settings and remembers every invalid one.
+type Env struct{ errs []error }
+
+// Err returns all problems found so far.
+func (e *Env) Err() error { return errors.Join(e.errs...) }
+
+// String returns a variable or its default.
+func (e *Env) String(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+// Int returns a whole number of at least one.
+func (e *Env) Int(name string, def int32) int32 {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n < 1 {
+		e.errs = append(e.errs, fmt.Errorf("%s must be a positive whole number", name))
+	}
+	return int32(n)
+}
+
+// Duration returns a time such as "30s".
+func (e *Env) Duration(name string, def time.Duration) time.Duration {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		e.errs = append(e.errs, fmt.Errorf("%s must be a duration such as 30s", name))
+	}
+	return d
+}
