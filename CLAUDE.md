@@ -7,12 +7,12 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 2 (distributed), in progress; the plan was approved 2026-12-24
-Done: Milestone 1, merged 2026-12-24; acceptance checks passed from a fresh clone
-Next: finish `PLAN.md`. The Milestone 1 design quiz is still owed and joins the Milestone 2 one
+Milestone: 2 (distributed), built; in review
+Done: Milestone 1, merged 2026-12-24. Milestone 2 acceptance checks passed from a fresh clone on 2026-12-24
+Next: the design quiz for Milestones 1 and 2, merge, then plan Milestone 3 (metrics, Kubernetes)
 Known issues:
 - Stale results are counted in memory only until metrics arrive (Q-26)
-- Priority is stored but does not affect order yet (Q-16)
+- Priority is stored but does not affect order yet (Q-16); it and tenant limits (Q-17) come after Milestone 3
 - For Milestone 3: Kafka lag will not include running jobs, because offsets are committed at claim time
 
 ## Commands
@@ -93,3 +93,4 @@ Never write an estimate here. No performance figures yet.
 | Metric | Value | Date | Raw output |
 |---|---|---|---|
 | Accepted jobs lost when the only worker is killed (3 runs of 300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m1-crash-check.md) |
+| Accepted jobs lost across 15 failure checks: workers, Kafka, Kafka's data, lead scheduler, publisher (6,300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m2-failure-check.md) |

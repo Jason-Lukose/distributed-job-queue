@@ -1,6 +1,6 @@
 # Plan: Milestone 2, distributed
 
-**Status:** approved 2026-12-24, in progress.
+**Status:** built 2026-12-24; all proofs passed. Awaiting the quiz and merge.
 
 **Goal:** jobs reach many workers through Kafka, and no accepted job is lost when a worker, the publisher, the scheduler, or Kafka itself stops.
 
@@ -59,7 +59,7 @@ Each task is finished only when its proof passes. Test names are what will be cr
 | 2.5 | Scheduler service with leader election; move the reaper out of the worker | Q-09, Q-12, Q-14, Q-15 | `scheduler: TestOneLeader`, `TestFollowerTakesOver` after the leader's connection is cut |
 | 2.6 | Worker reads from Kafka with backpressure | Q-10, Q-11 | `worker: TestOffsetCommittedOnlyAfterClaim`, `TestDuplicateMessageRunsOnce`, `TestFullWorkerStopsTakingMessages`, plus every Milestone 1 worker test |
 | 2.7 | Run 1 API, 1 publisher, 2 schedulers, and 4 workers with `make up` | Q-23 in part | `make up && make smoke` from a fresh clone |
-| 2.8 | Failure checks, each in its own containers: kill 2 of 4 workers; stop Kafka for 20 s while submitting; kill the lead scheduler; kill the publisher | Rules 1–4 | `make failure-check` run three times: 0 missing, 0 unfinished, 0 wrongly dead, and proof that each failure really interrupted something |
+| 2.8 | Failure checks, each in its own containers: kill 2 of 4 workers; stop Kafka for 20 s while submitting; kill the lead scheduler; kill the publisher; erase Kafka's data (added after review) | Rules 1–4 | `make failure-check` run three times: 0 missing, 0 unfinished, 0 wrongly dead, and proof that each failure really interrupted something |
 | 2.9 | ADRs (outbox, Kafka delivery and groups, scheduler leadership); update `docs/ACCEPTANCE.md`, README, `CLAUDE.md` | G-01, G-04, G-07 | Every requirement above maps to a named passing test |
 
 **Order:** 2.1 and 2.2 first, then 2.3 and 2.4. After those, 2.5 and 2.6 are separate packages. 2.7 to 2.9 come last. As in Milestone 1, each safety check is tested by breaking the code on purpose, and an independent agent reviews the result.
