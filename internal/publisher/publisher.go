@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/ops"
@@ -69,18 +70,21 @@ func (p *Publisher) publish(ctx context.Context) (int, error) {
 	return p.store.PublishOutbox(ctx, batchSize, p.send)
 }
 
-// send adds a span to each job's trace, so that the trace shows how long the
-// announcement waited and took.
+// send adds a span to each job's trace once Kafka has the message. Failed tries
+// add none, or an outage would add hundreds to the same few traces.
 func (p *Publisher) send(ctx context.Context, batch []store.Announcement) error {
 	ids := make([]string, len(batch))
-	spans := make([]trace.Span, len(batch))
 	for i, a := range batch {
 		ids[i] = a.JobID
-		_, spans[i] = tracing.Start(ctx, a.TraceParent, "announce job", trace.SpanKindProducer)
 	}
-	err := p.sender.Send(ctx, ids)
-	for _, span := range spans {
-		tracing.End(span, err)
+	started := time.Now()
+	if err := p.sender.Send(ctx, ids); err != nil {
+		return err
 	}
-	return err
+	for _, a := range batch {
+		_, span := tracing.Start(ctx, a.TraceParent, "announce job", trace.SpanKindProducer,
+			trace.WithTimestamp(started), trace.WithAttributes(attribute.String("job.id", a.JobID)))
+		span.End()
+	}
+	return nil
 }

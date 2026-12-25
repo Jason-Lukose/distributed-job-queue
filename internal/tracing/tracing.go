@@ -11,7 +11,6 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -57,15 +56,7 @@ func Parent(ctx context.Context) string {
 }
 
 // Start begins a span that continues the trace in parent.
-func Start(ctx context.Context, parent, name string, kind trace.SpanKind, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+func Start(ctx context.Context, parent, name string, kind trace.SpanKind, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
 	ctx = w3c.Extract(ctx, propagation.MapCarrier{key: parent})
-	return otel.Tracer("jobqueue").Start(ctx, name, trace.WithSpanKind(kind), trace.WithAttributes(attrs...))
-}
-
-// End closes a span, marking it failed if err is not nil.
-func End(span trace.Span, err error) {
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-	}
-	span.End()
+	return otel.Tracer("jobqueue").Start(ctx, name, append(opts, trace.WithSpanKind(kind))...)
 }

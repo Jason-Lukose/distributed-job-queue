@@ -82,7 +82,7 @@
     "worker": {
       "allOf": [{"$ref": "#/definitions/service"}],
       "required": ["replicas", "autoscaling", "concurrency"],
-      "properties": {"terminationGracePeriodSeconds": {"minimum": 30}}
+      "properties": {"terminationGracePeriodSeconds": {"minimum": 65}}
     },
     "migrate": {"type": "object", "required": ["resources"], "properties": {"resources": {"$ref": "#/definitions/resources"}, "env": {"$ref": "#/definitions/strings"}}}
   },

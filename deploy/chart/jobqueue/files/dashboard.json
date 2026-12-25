@@ -407,7 +407,7 @@
     },
     {
       "id": 8,
-      "title": "Retries (last 5 minutes) and recently dead jobs",
+      "title": "Retries and recent dead jobs",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -448,7 +448,7 @@
             "uid": "${datasource}"
           },
           "expr": "sum(increase(jobqueue_jobs_retried_total[5m]))",
-          "legendFormat": "retries"
+          "legendFormat": "retries in 5 min"
         },
         {
           "refId": "B",
@@ -457,13 +457,13 @@
             "uid": "${datasource}"
           },
           "expr": "sum(max by (type) (jobqueue_recently_dead_jobs)) or vector(0)",
-          "legendFormat": "dead in the last 10 minutes"
+          "legendFormat": "dead in 10 min"
         }
       ]
     },
     {
       "id": 9,
-      "title": "Lost leases and stale results (last 5 minutes)",
+      "title": "Lost leases, stale results",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -504,7 +504,7 @@
             "uid": "${datasource}"
           },
           "expr": "sum(increase(jobqueue_attempts_total{outcome=\"lease_expired\"}[5m])) or vector(0)",
-          "legendFormat": "leases expired"
+          "legendFormat": "leases expired in 5 min"
         },
         {
           "refId": "B",
@@ -513,7 +513,7 @@
             "uid": "${datasource}"
           },
           "expr": "sum(increase(jobqueue_stale_results_total[5m]))",
-          "legendFormat": "stale results rejected"
+          "legendFormat": "stale results in 5 min"
         }
       ]
     },

@@ -47,7 +47,7 @@ metrics:
   # The dashboard, as a ConfigMap that Grafana's sidecar loads.
   dashboard: {enabled: false}
 
-# For every service, `env` adds extra variables, for example WORKER_LEASE: 10s.
+# For every service, `env` adds extra variables, for example WORKER_LEASE: 60s.
 api:
   replicas: 2
   port: 50051
@@ -94,8 +94,10 @@ worker:
   concurrency: 8
   # host:port pairs that http_callback jobs may call. Empty allows none.
   callbackAllowlist: ""
-  # Longer than the worker's shutdown grace (20 s) and stop grace (5 s).
-  terminationGracePeriodSeconds: 60
+  # At worst: 20 s for jobs to finish, 5 s to stop them, a 30 s lease of trying
+  # to record results, 5 s to leave Kafka, and 3 s to send traces. Raise this
+  # with WORKER_LEASE or WORKER_SHUTDOWN_GRACE.
+  terminationGracePeriodSeconds: 75
   env: {}
   resources:
     requests: {cpu: 100m, memory: 64Mi}

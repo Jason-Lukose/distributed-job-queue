@@ -253,7 +253,7 @@ lint() {
   local version=1.36.4 optional=(--set worker.autoscaling.enabled=true
     --set metrics.monitor.enabled=true --set metrics.monitor.labels.release=monitoring
     --set metrics.alerts.enabled=true --set metrics.dashboard.enabled=true
-    --set otel.endpoint=http://jaeger:4317 --set-string worker.env.WORKER_LEASE=10s)
+    --set otel.endpoint=http://jaeger:4317 --set-string worker.env.WORKER_LEASE=60s)
   conform() { bin/kubeconform -strict -summary -kubernetes-version "$version" "$@"; }
   render() { bin/helm template jobqueue "$CHART" --namespace "$NS" "$@"; }
 

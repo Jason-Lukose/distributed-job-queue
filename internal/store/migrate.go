@@ -2,15 +2,20 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
 	"github.com/Jason-Lukose/distributed-job-queue/migrations"
 )
+
+const lockNotAvailable = "55P03" // what PostgreSQL reports when lock_timeout ends
 
 // Migrate brings the schema up to date.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
@@ -19,10 +24,22 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	defer closeDB()
-	if _, err := p.Up(ctx); err != nil {
-		return fmt.Errorf("migrate up: %w", err)
+	for {
+		_, err := p.Up(ctx)
+		var pgErr *pgconn.PgError
+		switch {
+		case err == nil:
+			return nil
+		case !errors.As(err, &pgErr) || pgErr.Code != lockNotAvailable:
+			return fmt.Errorf("migrate up: %w", err)
+		}
+		// The table was busy. Let job traffic through before trying again.
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("migrate up: %w", err)
+		case <-time.After(time.Second):
+		}
 	}
-	return nil
 }
 
 // GrantScaler lets a database login count running jobs and see nothing else.

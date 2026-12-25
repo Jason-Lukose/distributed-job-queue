@@ -2,8 +2,11 @@ package scheduler
 
 import (
 	"context"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 )
 
 var (
@@ -17,20 +20,32 @@ var (
 		"Announcements not yet sent to Kafka. Reported by the lead scheduler.", nil, nil)
 )
 
-// measure updates the queue metrics. A failure costs only the metrics: they
-// disappear, which has its own alert.
+type measurement struct {
+	store.QueueStats
+	at time.Time
+}
+
+// measure keeps the queue metrics up to date until ctx ends, when the next
+// leader takes over. A failure costs only the metrics: they disappear after a
+// while, which has its own alert.
 func (s *Scheduler) measure(ctx context.Context) {
-	err := call(ctx, func(ctx context.Context) error {
-		q, err := s.store.QueueStats(ctx)
-		if err != nil {
-			return err
+	defer s.queue.Store(nil)
+	tick := time.NewTicker(measureEvery)
+	defer tick.Stop()
+	for {
+		callCtx, cancel := context.WithTimeout(ctx, measureTimeout)
+		q, err := s.store.QueueStats(callCtx)
+		cancel()
+		if err == nil {
+			s.queue.Store(&measurement{q, time.Now()})
+		} else if ctx.Err() == nil {
+			s.log.Warn("cannot measure the queue", "error", err)
 		}
-		s.queue.Store(&q)
-		return nil
-	})
-	if err != nil && ctx.Err() == nil {
-		s.log.Warn("cannot measure the queue", "error", err)
-		s.queue.Store(nil)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
 	}
 }
 
@@ -46,7 +61,7 @@ func (s *Scheduler) Describe(ch chan<- *prometheus.Desc) {
 // number has one source.
 func (s *Scheduler) Collect(ch chan<- prometheus.Metric) {
 	q := s.queue.Load()
-	if q == nil {
+	if q == nil || time.Since(q.at) > maxAge {
 		return
 	}
 	gauge := func(d *prometheus.Desc, v float64, labels ...string) {

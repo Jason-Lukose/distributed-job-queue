@@ -84,7 +84,7 @@ upgrade() {
   local started=$SECONDS before after stayed
   cleanup() { kc uncordon "$CLUSTER-worker" >/dev/null; }
   before="$(pods)"
-  start_check load -n 3000 -over 100s -wait 6m
+  start_check load -n 3000 -over 100s -wait 6m -graceful
   for _ in $(seq 1 60); do (($(jobs_in running) == 0)) || break; sleep 1; done
 
   say "upgrading every service"

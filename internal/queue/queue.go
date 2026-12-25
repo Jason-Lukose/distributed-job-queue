@@ -25,7 +25,7 @@ const Partitions = 12
 
 // sendRetries is how often one send is retried within its time limit. The
 // outbox keeps the messages, so giving up only means trying again later.
-const sendRetries = 3
+const sendRetries = 6
 
 const (
 	sendTimeout   = 10 * time.Second
@@ -183,7 +183,7 @@ type Batch struct {
 func (c *Consumer) Next(ctx context.Context, limit int) Batch {
 	pollCtx := ctx
 	if c.behind {
-		if err := c.commit(ctx, c.client.CommitUncommittedOffsets); err != nil {
+		if err := c.commit(ctx); err != nil {
 			// Look for messages only briefly, then try again.
 			var cancel context.CancelFunc
 			pollCtx, cancel = context.WithTimeout(ctx, errorPause)
@@ -211,7 +211,7 @@ func (c *Consumer) Next(ctx context.Context, limit int) Batch {
 		if len(records) == 0 {
 			return nil
 		}
-		return c.commit(ctx, func(ctx context.Context) error { return c.client.CommitRecords(ctx, records...) })
+		return c.commit(ctx)
 	}}
 	for _, r := range records {
 		// One malformed message must not block its partition forever.
@@ -224,10 +224,13 @@ func (c *Consumer) Next(ctx context.Context, limit int) Batch {
 	return b
 }
 
-func (c *Consumer) commit(ctx context.Context, commit func(context.Context) error) error {
+// commit covers every message returned so far, not only the last batch, so one
+// success makes up for all earlier failures. All of them have been handled,
+// because Next is not called before the previous batch is.
+func (c *Consumer) commit(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, commitTimeout)
 	defer cancel()
-	err := commit(ctx)
+	err := c.client.CommitUncommittedOffsets(ctx)
 	c.behind = err != nil
 	if err != nil {
 		return fmt.Errorf("commit offsets: %w", err)

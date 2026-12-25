@@ -32,7 +32,7 @@ kind cluster
 | Queue metrics | The lead scheduler measures queue depth and the oldest waiting job. Other metrics come from the service that does the work | Avoids every replica running the same query. If no scheduler leads, the metric disappears, so an alert covers that too. |
 | Metric labels | Job type and outcome only, never tenant or job ID | Those would create unlimited time series. Traces and logs carry job IDs. |
 | Tracing | The trace context is saved with the job in PostgreSQL. The publisher and the worker both continue it. Kafka messages still carry only the job ID | Works for delayed jobs, retries, and messages sent again. Adds one column. |
-| Health checks | API: as now. Publisher and scheduler: fail if their loop stops moving. Worker: only that the process answers. None fails because PostgreSQL or Kafka is down | Restarting pods does not fix a database outage and would interrupt jobs. |
+| Health checks | API: as now. Publisher and scheduler: fail if their loop stops moving. Worker: only that the process answers. No pod is restarted because PostgreSQL or Kafka is down | Restarting pods does not fix a database outage and would interrupt jobs. |
 | PostgreSQL and Kafka | Simple single copies in a separate local chart. The main chart takes their addresses as settings | Production would use managed services or operators. This says nothing about database failover. |
 | gRPC balancing | A headless service, with the client spreading calls | gRPC keeps one connection open, so a normal service would send all calls to one pod. |
 

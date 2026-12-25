@@ -421,6 +421,16 @@ func TestOnlyLeaderReportsQueue(t *testing.T) {
 	if q.Waiting != 1 || q.Delayed != 1 || q.Running != 0 || q.OldestWaiting < 90*time.Second || q.OldestWaiting > 3*time.Minute {
 		t.Errorf("queue = %+v", *q)
 	}
+	// Numbers from a leader that can no longer measure must not look current.
+	old := New(cfg, e.pool, e.store, slog.New(slog.DiscardHandler))
+	old.queue.Store(&measurement{q.QueueStats, time.Now().Add(-maxAge + 5*time.Second)})
+	if n := testutil.CollectAndCount(old); n != 5 {
+		t.Errorf("a slow measurement hid the last one: %d numbers, want 5", n)
+	}
+	old.queue.Store(&measurement{q.QueueStats, time.Now().Add(-maxAge - time.Second)})
+	if n := testutil.CollectAndCount(old); n != 0 {
+		t.Errorf("%d numbers from an old measurement, want none", n)
+	}
 	b := e.start(t, cfg)
 	eventually(t, "the follower to lose an election", func() bool { return b.logged("another scheduler leads") > 0 })
 	if n := testutil.CollectAndCount(b.s); n != 0 {

@@ -206,6 +206,50 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	}
 }
 
+// A migration that waits for a busy table must not make job traffic wait too.
+func TestMigrationYieldsToTraffic(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s := newStore(t)
+	p, closeDB, err := migrator(s.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := p.DownTo(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	// The publisher holds a transaction like this one while Kafka is slow.
+	busy, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Rollback(context.WithoutCancel(ctx)) }() // or a failure here would hang
+	if _, err := busy.Exec(ctx, "SELECT FROM jobs"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Migrate(ctx, s.pool) }()
+	var slowest time.Duration
+	for began := time.Now(); time.Since(began) < 7*time.Second; time.Sleep(10 * time.Millisecond) {
+		start := time.Now()
+		if _, err := s.pool.Exec(ctx, "SELECT FROM jobs"); err != nil {
+			t.Fatal(err)
+		}
+		slowest = max(slowest, time.Since(start))
+	}
+	if slowest < 500*time.Millisecond || slowest > 4*time.Second {
+		t.Errorf("traffic waited %s, want about 2s: the lock timeout", slowest)
+	}
+	if err := busy.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("migration did not finish once the table was free: %v", err)
+	}
+}
+
 func TestSubmitConcurrentSameKeyCreatesOneJob(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)

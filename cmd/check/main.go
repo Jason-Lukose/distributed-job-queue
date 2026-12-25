@@ -50,6 +50,7 @@ func run() error {
 	flags := flag.NewFlagSet("check", flag.ExitOnError)
 	n := flags.Int("n", 300, "jobs to submit")
 	wait := flags.Duration("wait", 90*time.Second, "how long to wait for jobs to finish")
+	graceful := flags.Bool("graceful", false, "fail if any lease expired")
 	crash := flags.Bool("expect-crash", false, "fail unless at least one lease expired")
 	over := flags.Duration("over", 0, "spread the submissions over this time")
 	each := flags.Duration("each", 10*time.Second, "how long each slow job runs")
@@ -78,7 +79,7 @@ func run() error {
 	case "smoke":
 		return c.smoke(ctx)
 	case "load":
-		return c.load(ctx, *n, *crash)
+		return c.load(ctx, *n, *crash, *graceful)
 	case "slow":
 		return c.same(ctx, *n, fmt.Sprintf(`{"duration_ms":%d}`, each.Milliseconds()), pb.JobStatus_JOB_STATUS_SUCCEEDED)
 	case "dead":
@@ -136,11 +137,16 @@ func (c checker) same(ctx context.Context, n int, payload string, want pb.JobSta
 	if wrong+wasted > 0 {
 		return errors.New("jobs ended wrongly or wasted attempts")
 	}
+	// A few can be: when half the workers are idle, Kubernetes may still pick a
+	// busy one to remove.
+	if released > n/10 {
+		return errors.New("too many jobs were interrupted by workers being removed")
+	}
 	return nil
 }
 
 // load submits a mix of jobs and accounts for every one that was accepted.
-func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
+func (c checker) load(ctx context.Context, n int, expectCrash, graceful bool) error {
 	ids, err := c.submitMany(ctx, n, c.mix)
 	if err != nil {
 		return err
@@ -203,6 +209,8 @@ func (c checker) load(ctx context.Context, n int, expectCrash bool) error {
 		return errors.New("jobs ended dead that should have been retried")
 	case undelivered > 0:
 		return errors.New("a callback was reported as succeeded but never arrived")
+	case graceful && expired > 0:
+		return errors.New("a lease expired, so a worker did not stop cleanly")
 	case expectCrash && expired == 0:
 		return errors.New("no lease expired, so the crash interrupted nothing and this run proves nothing")
 	}

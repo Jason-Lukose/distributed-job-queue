@@ -34,8 +34,12 @@ const (
 	batch = 500
 	// callTimeout stops an unresponsive database from hanging the loop.
 	callTimeout = 5 * time.Second
-	// measureEvery is how old queue metrics may get.
-	measureEvery = 5 * time.Second
+	// The queue is measured this often. A busy database may be too slow to
+	// answer, so an old measurement counts until maxAge; if it vanished at once,
+	// alerts would start over at every gap.
+	measureEvery   = 5 * time.Second
+	measureTimeout = 20 * time.Second
+	maxAge         = time.Minute
 )
 
 // Config sets the scheduler's pace.
@@ -64,7 +68,7 @@ type Scheduler struct {
 	silence time.Duration
 	pulse   *ops.Pulse
 	// queue holds the latest measurement while this replica leads.
-	queue atomic.Pointer[store.QueueStats]
+	queue atomic.Pointer[measurement]
 }
 
 // New returns a Scheduler. The config must already be valid.
@@ -149,16 +153,18 @@ func (s *Scheduler) disconnect(ctx context.Context, conn *pgx.Conn) {
 func (s *Scheduler) lead(ctx context.Context, conn *pgx.Conn) error {
 	tick := time.NewTicker(s.cfg.Tick)
 	defer tick.Stop()
-	defer s.queue.Store(nil) // the next leader reports from here on
-	var measured time.Time
+	// Beside the work, so that a slow measurement does not hold it up.
+	measureCtx, stop := context.WithCancel(ctx)
+	measuring := make(chan struct{})
+	go func() {
+		defer close(measuring)
+		s.measure(measureCtx)
+	}()
+	defer func() { stop(); <-measuring }()
 	for {
 		// A problem with one kind of work must not hold up the other.
 		if err := errors.Join(s.drain(ctx, conn, s.reap), s.drain(ctx, conn, s.dispatch)); err != nil {
 			return err
-		}
-		if time.Since(measured) >= measureEvery {
-			measured = time.Now()
-			s.measure(ctx)
 		}
 		select {
 		case <-ctx.Done():

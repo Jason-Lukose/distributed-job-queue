@@ -15,7 +15,7 @@ Option 2. The API saves the W3C `traceparent` in the same transaction as the job
 
 With option 1, a retry or a delayed job, which the scheduler announces, would have no trace unless the context were stored anyway.
 
-Tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. A trace server that is down never delays a job: spans are sent in the background and dropped if they cannot be sent. Spans carry the job ID, type, and attempt, never the payload.
+Tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. A trace server that is down never delays a job: spans are sent in the background and dropped if they cannot be sent. Spans carry the job ID, attempt, and outcome. They never carry the payload or an error's text, which may quote it.
 
 ## Downside accepted
 A job that retries for hours makes one long trace, and option 3 would be tidier for that. Every request is traced, which is fine here but would need sampling at high volume.

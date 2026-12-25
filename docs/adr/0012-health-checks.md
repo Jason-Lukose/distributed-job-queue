@@ -1,4 +1,4 @@
-# 12. Health checks do not fail when PostgreSQL or Kafka is down
+# 12. No pod is restarted because PostgreSQL or Kafka is down
 
 **Status:** accepted, 2026-12-24
 

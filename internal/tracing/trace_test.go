@@ -3,8 +3,10 @@ package tracing_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,7 +70,7 @@ func TestOneTraceFromSubmitToHandler(t *testing.T) {
 		ShutdownGrace: time.Second, StopGrace: time.Second, BackoffBase: time.Millisecond, BackoffMax: time.Millisecond,
 	}, consumer, s, map[string]handlers.Func{"test": func(_ context.Context, j store.Job) error {
 		if j.AttemptCount == 1 {
-			return errors.New("busy")
+			return errors.New("busy: " + string(j.Payload))
 		}
 		return nil
 	}}, log)
@@ -91,7 +93,7 @@ func TestOneTraceFromSubmitToHandler(t *testing.T) {
 	client := pb.NewJobQueueServiceClient(conn)
 	callCtx, root := otel.Tracer("test").Start(ctx, "client")
 	resp, err := client.SubmitJob(callCtx, &pb.SubmitJobRequest{
-		TenantId: "acme", Type: "test", RunAt: timestamppb.New(time.Now().Add(time.Second)),
+		TenantId: "acme", Type: "test", Payload: []byte("secret"), RunAt: timestamppb.New(time.Now().Add(time.Second)),
 	})
 	root.End()
 	if err != nil {
@@ -108,6 +110,9 @@ func TestOneTraceFromSubmitToHandler(t *testing.T) {
 				continue
 			}
 			got[span.Name]++
+			if text := fmt.Sprint(span.Name, span.Attributes, span.Status, span.Events); strings.Contains(text, "secret") {
+				t.Fatalf("the payload reached the trace: %s", text)
+			}
 			if span.Name == "run test" && span.Status.Code == codes.Error {
 				failed++
 			}

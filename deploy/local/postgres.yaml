@@ -29,8 +29,9 @@ spec:
         - name: postgres
           image: postgres:18.7-alpine
           imagePullPolicy: IfNotPresent
-          # Twelve workers with 8 slots can open more than the default of 100.
-          args: [-c, max_connections=200]
+          # 9 for each worker, with 12 old and 12 new ones during an upgrade, plus
+          # about 60 for the rest.
+          args: [-c, max_connections=300]
           env:
             - {name: POSTGRES_USER, value: jobqueue}
             - name: POSTGRES_PASSWORD

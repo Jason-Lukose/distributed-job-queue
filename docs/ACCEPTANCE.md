@@ -1,4 +1,4 @@
-# Acceptance: Milestones 1 and 2
+# Acceptance: Milestones 1 to 3
 
 Each requirement and the check that proves it. `make verify` runs every Go test with the race detector. Requirements from later milestones are added when they are built.
 
@@ -15,7 +15,7 @@ Each requirement and the check that proves it. `make verify` runs every Go test 
 | Q-05 | Job and outbox row commit together; a publisher sends them | `store: TestSubmitWritesOutboxAtomically`; `publisher: TestCrashAfterSendResends`, `TestKafkaDownKeepsRows`, `TestTwoPublishersSendEachRowOnce` |
 | Q-06 | Lease and rising fencing token on each claim | `store: TestClaimByIDOneWinner`, `TestFencingRejectsWorkerAfterReclaim`, `TestReplay` |
 | Q-07 | Heartbeats extend the lease | `store: TestHeartbeatExtendsLease`; `worker: TestHeartbeatKeepsLongJob` |
-| Q-08 | Stale tokens are rejected and counted | `store: TestFencingRejectsWorkerAfterReclaim` |
+| Q-08 | Stale tokens are rejected and counted | `store: TestFencingRejectsWorkerAfterReclaim`, `TestEveryRequiredMetricIsExported` |
 | Q-09 | Expired leases are found and requeued | `store: TestReapCountsAttemptsUntilDead`; `scheduler: TestRequeuesExpiredLeaseAndAnnouncesIt` |
 | Q-10 | Concurrency limit; clean stop on `SIGTERM` | `worker: TestConcurrencyLimit`, `TestStuckHandlerKeepsItsSlot`, `TestShutdownFinishesRunningJobAndClaimsNoMore`, `TestShutdownReleasesUnfinishedJob` |
 | Q-11 | Offsets are committed only after the claim is saved | `worker: TestOffsetCommittedOnlyAfterClaim`, `TestDuplicateMessageRunsOnce`, `TestRebalancingLosesNothing` |
@@ -29,11 +29,16 @@ Each requirement and the check that proves it. `make verify` runs every Go test 
 | Q-19 | `checksum` handler | `handlers: TestChecksum`; `make smoke` |
 | Q-20 | `http_callback` to an allowlisted server, with a key | `handlers: TestHTTPCallback*`; `make smoke` |
 | Q-21 | `flaky` handler with a configurable rate | `handlers: TestFlaky`; `make smoke` |
-| G-02 | One documented command from a clean clone | Manual: clone, `make up`, `make smoke` |
+| Q-23 | Separate non-root containers | `Dockerfile`; `make k8s-lint` rejects a pod that may run as root |
+| Q-24 | One Helm chart: probes, resource requests, disruption budgets, safe upgrades | `make k8s-lint` checks every pod against [a policy](../deploy/policy); `publisher: TestHealth`; `scheduler: TestHealth`; `make k8s-upgrade-check`; CI job `kubernetes` |
+| Q-25 | Workers scale on Kafka lag plus running jobs ([why](adr/0010-autoscaling-signal.md)) | `make k8s-scale-check`; `queue: TestFailedCommitIsRetried`; `store: TestScalerLoginSeesOnlyStatus` |
+| Q-26 | Metrics and a dashboard | `store: TestEveryRequiredMetricIsExported`; `scheduler: TestOnlyLeaderReportsQueue`; `api: TestRequestsAreTimed`; `make k8s-open` |
+| Q-27 | One trace from the API to the handler | `tracing: TestOneTraceFromSubmitToHandler` |
+| Q-28 | Alerts for old waiting jobs and dead jobs | `make alerts`; `make k8s-alert-check` |
+| G-02 | One documented command from a clean clone | Manual: clone, `make up`, `make smoke`; also `make setup`, `make k8s-up`, `make k8s-smoke` |
 | G-03 | CI on every pull request | `.github/workflows/ci.yml`; [a badly formatted pull request fails](https://github.com/Jason-Lukose/distributed-job-queue/pull/2) |
 | G-05 | No secrets in Git | `make secrets`, also run in CI |
 
 ## Partly met
 
-- **Q-08:** stale results are counted in memory. Exporting the count is Q-26, Milestone 3.
 - **Q-02, priority:** stored and returned, but not used for ordering. Strict ordering would starve low-priority jobs; Q-16 covers this later.
