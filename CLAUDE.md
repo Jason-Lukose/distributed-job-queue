@@ -7,12 +7,12 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 3 (Kubernetes), in progress; the plan was approved 2026-12-24
+Milestone: 3 (Kubernetes), built; waiting for Jason's review and the merge of PR 5
 Done: Milestones 1 and 2, merged 2026-12-24; acceptance checks passed from fresh clones
-Next: finish `PLAN.md`. The design quiz for Milestones 1 and 2 is still owed
+Next: merge, then a short plan for Q-16 (priorities) and Q-17 (tenant limits), then Milestone 4 (load tests). The design quiz for Milestones 1 to 3 is still owed
 Known issues:
-- Priority is stored but does not affect order yet (Q-16); it and tenant limits (Q-17) come after Milestone 3
-- For Milestone 3: Kafka lag will not include running jobs, because offsets are committed at claim time
+- Priority is stored but does not affect order yet (Q-16)
+- Jobs can wait behind a busy worker while another is idle (ADR 8), and removing a worker can restart a long job
 
 ## Commands
 
@@ -22,6 +22,8 @@ Known issues:
 - Lint: `make lint`
 - Everything CI runs: `make verify`; it must pass before every commit
 - Failure check: `make failure-check` (five kinds of failure, three runs each; about eight minutes)
+- Kubernetes: `make k8s-up`, `make k8s-smoke`, `make k8s-open` (dashboard and traces), `make k8s-down`
+- Kubernetes checks: `make k8s-scale-check`, `make k8s-alert-check`, `make k8s-upgrade-check` (about three minutes each; one at a time)
 - After editing `.proto` files: `make generate`
 - Benchmark: Milestone 4
 - Tear down: `make down` (also deletes local data)
@@ -50,7 +52,9 @@ Where things live:
 - `internal/queue`: all Kafka code; `internal/publisher`: outbox to Kafka; `internal/scheduler`: leader election, reaping, due jobs
 - `internal/handlers`: `checksum`, `http_callback`, `flaky`
 - `internal/testdb`, `internal/testkafka`: a fresh database or topic for each test
-- `migrations/`, `compose.yaml`, `Dockerfile`, `scripts/failure-check.sh`
+- `internal/ops`: `/metrics` and `/healthz`; `internal/tracing`: spans; metrics are defined in `internal/store/metrics.go` and `internal/scheduler/metrics.go`
+- `deploy/chart/jobqueue`: Helm chart, dashboard, and alerts; `deploy/local`: local PostgreSQL, Kafka, and add-on settings; `deploy/monitoring`: alert tests
+- `migrations/`, `compose.yaml`, `Dockerfile`, `scripts/failure-check.sh`, `scripts/k8s.sh`, `scripts/k8s-check.sh`
 - `docs/adr/`, `docs/ACCEPTANCE.md`, `docs/results/`
 
 ## Rules that must never break
@@ -66,6 +70,8 @@ Where things live:
 - **Time:** leases and due times use the PostgreSQL clock, never a worker's clock.
 - **Errors:** wrap with `%w`; handlers mark an error permanent or temporary; unknown errors are temporary. gRPC codes are mapped in one place.
 - **Logs:** structured `slog`, with job ID and fencing token. Never log payloads, idempotency keys, or credentials.
+- **Migrations:** must work with the previous version still running; set `lock_timeout`, and build indexes `CONCURRENTLY` in a migration of their own.
+- **Metrics and traces:** label by job type and outcome only, never tenant or job ID. No error text in spans; it may quote a payload.
 - **Tests:** store and concurrency tests run against real PostgreSQL, not mocks. Wait on conditions, not fixed sleeps.
 - **Data:** synthetic only. No secrets in Git, logs, screenshots, or videos.
 - **Commits:** small, imperative subject, with the requirement ID where one applies (`Q-03: reject reused key with new payload`). Do not commit code Jason cannot explain.
@@ -84,6 +90,9 @@ Where things live:
 7. [Transactional outbox](docs/adr/0007-transactional-outbox.md)
 8. [Kafka consumer groups](docs/adr/0008-kafka-consumer-groups.md)
 9. [Scheduler leadership](docs/adr/0009-scheduler-leadership.md)
+10. [Autoscaling signal](docs/adr/0010-autoscaling-signal.md): waiting plus running jobs
+11. [Tracing through the outbox](docs/adr/0011-tracing-through-the-outbox.md)
+12. [Health checks](docs/adr/0012-health-checks.md): no restart because PostgreSQL or Kafka is down
 
 ## Measured results
 

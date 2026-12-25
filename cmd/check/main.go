@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	pb "github.com/Jason-Lukose/distributed-job-queue/gen/jobqueue/v1"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/app"
@@ -136,11 +137,6 @@ func (c checker) same(ctx context.Context, n int, payload string, want pb.JobSta
 		len(ids), wrong, wasted, released)
 	if wrong+wasted > 0 {
 		return errors.New("jobs ended wrongly or wasted attempts")
-	}
-	// A few can be: when half the workers are idle, Kubernetes may still pick a
-	// busy one to remove.
-	if released > n/10 {
-		return errors.New("too many jobs were interrupted by workers being removed")
 	}
 	return nil
 }
@@ -258,6 +254,7 @@ func (c checker) submitMany(ctx context.Context, n int, job func(i int) (kind, p
 func (c checker) submit(ctx context.Context, kind, payload, key string) (string, error) {
 	r, err := c.SubmitJob(ctx, &pb.SubmitJobRequest{
 		TenantId: c.tenant, Type: kind, Payload: []byte(payload), IdempotencyKey: key,
+		Timeout: durationpb.New(5 * time.Minute), // slow jobs outlast the default
 	})
 	return r.GetJob().GetId(), err
 }

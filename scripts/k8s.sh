@@ -203,10 +203,14 @@ up() {
 
 start_check() { # <arguments of cmd/check>...
   exists || die "no cluster named $CLUSTER: run make k8s-up"
-  local args
+  local args tag
   args="$(printf '"%s",' "$@")"
+  # It may have been rebuilt since the cluster was last updated.
+  tag="$(tag_of check)"
+  docker tag "jobqueue-check:local" "jobqueue-check:$tag"
+  load control-plane "jobqueue-check:$tag" >/dev/null 2>&1
   kc delete job check --ignore-not-found --wait >/dev/null
-  sed -e "s|jobqueue-check:local|jobqueue-check:$(tag_of check)|" -e "s|args: \[smoke\]|args: [${args%,}]|" \
+  sed -e "s|jobqueue-check:local|jobqueue-check:$tag|" -e "s|args: \[smoke\]|args: [${args%,}]|" \
     deploy/local/check.yaml | kc apply -f - >/dev/null
 }
 

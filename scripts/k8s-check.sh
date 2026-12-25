@@ -2,8 +2,8 @@
 # Checks the running local cluster under load.
 #
 # Usage: scripts/k8s-check.sh scale|alert|upgrade
-#   scale    a burst of slow jobs adds workers, busy workers stay after the
-#            queue empties, and workers go back to the minimum
+#   scale    a burst of slow jobs adds workers, running jobs keep them, and
+#            their number goes back to the minimum
 #   alert    stopped workers and a dead job each raise an alert in Alertmanager
 #   upgrade  every pod is replaced and a node is drained while jobs arrive
 set -euo pipefail
@@ -20,30 +20,37 @@ workers() { kc get deployment jobqueue-worker -o jsonpath='{.status.readyReplica
 
 scale() {
   [[ "$(workers)" == 2 ]] || die "start from 2 workers, not $(workers)"
-  local started=$SECONDS peak=0 busy=0 queued running wanted
-  start_check slow -n 400 -each 15s -wait 5m
+  local started=$SECONDS peak=0 full=0 busy=0 queued running wanted state age
+  # Enough to fill 12 workers once, and longer than the 30 s that Kubernetes
+  # waits before removing workers, so that a wrong signal shows.
+  start_check slow -n 96 -each 90s -wait 6m
   echo " time  queued  running  workers wanted"
-  while [[ "$(check_state)" != *Complete* ]]; do
-    [[ "$(check_state)" != *Failed* ]] || break
-    queued="$(jobs_in queued)" running="$(jobs_in running)" wanted="$(hpa desiredReplicas)"
-    printf '%4ds  %6d  %7d  %14d\n' $((SECONDS - started)) "$queued" "$running" "$wanted"
+  while state="$(check_state)"; [[ "$state" != *Complete* && "$state" != *Failed* ]]; do
+    age=$((SECONDS - started))
+    IFS='|' read -r queued running < <(echo "SELECT count(*) FILTER (WHERE status = 'queued'),
+      count(*) FILTER (WHERE status = 'running') FROM jobs" | sql)
+    wanted="$(hpa desiredReplicas)"
+    printf '%4ds  %6d  %7d  %14d\n' "$age" "$queued" "$running" "$wanted"
     ((wanted <= peak)) || peak=$wanted
-    # Lag is zero here; only the count of running jobs keeps these workers.
-    if [[ "$queued" == 0 ]] && ((running >= 48)); then
+    # Kafka counts only waiting jobs, so these fail if running ones are ignored.
+    if ((age >= 45 && queued + running == 96)); then
+      full=$((full + 1))
+      ((wanted == 12)) || die "$wanted workers wanted for 96 unfinished jobs"
+    fi
+    if ((queued == 0 && running > 0)); then
       busy=$((busy + 1))
       ((wanted * 8 >= running)) || die "$wanted workers wanted for $running running jobs"
     fi
     sleep 3
   done
   finish_check
-  ((peak >= 8)) || die "at most $peak workers were wanted for 400 jobs"
-  ((busy >= 2)) || die "never saw an empty queue with busy workers, so this run proves nothing"
+  ((full >= 5 && busy >= 2)) || die "too few samples to prove anything ($full, $busy)"
   for _ in $(seq 1 80); do
     [[ "$(hpa desiredReplicas)" == 2 && "$(workers)" == 2 ]] && break
     sleep 2
   done
   [[ "$(workers)" == 2 ]] || die "still $(workers) workers"
-  echo "PASS: 2 -> $peak -> 2 workers in $((SECONDS - started)) s; $busy samples with an empty queue and busy workers"
+  echo "PASS: 2 -> $peak -> 2 workers in $((SECONDS - started)) s"
 }
 
 firing() { # <alert>
