@@ -12,7 +12,8 @@ import (
 // holdsLease is the guard on every change a worker makes. All parts matter:
 // the token rejects a worker whose job was claimed again, the status rejects
 // one whose job was cancelled, and the expiry rejects one that is late even if
-// nobody has reclaimed the job yet. Arguments: $1 job ID, $2 fencing token.
+// nobody has reclaimed the job yet. Use it with lockThenQuery, so the expiry
+// is checked after any wait for the row. Arguments: $1 job ID, $2 fencing token.
 const holdsLease = `id = $1 AND status = 'running' AND fencing_token = $2
 	AND lease_expires_at > clock_timestamp()`
 
@@ -50,14 +51,14 @@ func (s *Store) Claim(ctx context.Context, workerID string, lease time.Duration,
 
 // Heartbeat extends the lease. ErrStaleLease tells the worker to stop.
 func (s *Store) Heartbeat(ctx context.Context, id string, token int64, lease time.Duration) error {
-	tag, err := s.pool.Exec(ctx, `
+	_, err := lockThenQuery(ctx, s, pgx.RowTo[Status], id, `
 		UPDATE jobs SET lease_expires_at = clock_timestamp() + $3::interval, updated_at = clock_timestamp()
-		WHERE `+holdsLease, id, token, lease)
+		WHERE `+holdsLease+` RETURNING status`, id, token, lease)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrStaleLease
+	}
 	if err != nil {
 		return fmt.Errorf("heartbeat: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrStaleLease
 	}
 	return nil
 }
@@ -93,12 +94,11 @@ func (s *Store) Release(ctx context.Context, id string, token int64) error {
 }
 
 // finish ends the current attempt: it applies the SET clause to the job,
-// drops the lease and closes the attempt row, all in one statement.
+// drops the lease and closes the attempt row, all in one transaction.
 // Arguments: $1 job ID, $2 token, $3 outcome, $4 error, $5 onwards extra.
 func (s *Store) finish(ctx context.Context, outcome, msg, set, id string, token int64, extra ...any) (Status, error) {
 	args := append([]any{id, token, outcome, cleanError(msg)}, extra...)
-	var status Status
-	err := s.pool.QueryRow(ctx, `
+	status, err := lockThenQuery(ctx, s, pgx.RowTo[Status], id, `
 		WITH job AS (
 			UPDATE jobs SET lease_owner = NULL, lease_expires_at = NULL,
 				updated_at = clock_timestamp(), `+set+`
@@ -108,7 +108,7 @@ func (s *Store) finish(ctx context.Context, outcome, msg, set, id string, token 
 			UPDATE job_attempts a SET outcome = $3, error = $4, finished_at = clock_timestamp()
 			FROM job WHERE a.job_id = job.id AND a.fencing_token = job.fencing_token
 		)
-		SELECT status FROM job`, args...).Scan(&status)
+		SELECT status FROM job`, args...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.staleResults.Add(1)
 		return "", ErrStaleLease

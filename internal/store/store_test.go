@@ -557,3 +557,65 @@ func TestListPagesNewestFirst(t *testing.T) {
 		t.Fatalf("status filter returned %d jobs, err=%v", len(only), err)
 	}
 }
+
+// Cancel must close the attempt even when the claim that created it commits
+// while Cancel is waiting for the job's row.
+func TestCancelRacingClaimClosesAttempt(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := context.Background()
+	for range 400 {
+		id := submit(t, s, newJob()).ID
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if _, err := s.Claim(ctx, "w", longLease, 1); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			if _, err := s.Cancel(ctx, "acme", id); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Wait()
+		if got := outcomes(t, s, id); got != "" && got != "cancelled" {
+			t.Fatalf("cancelled job has history %q", got)
+		}
+	}
+}
+
+// A result that waits for a lock until its lease expires must be rejected,
+// even if whoever held the lock changed nothing.
+func TestFencingRejectsLeaseThatExpiresWhileWaiting(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := context.Background()
+	submit(t, s, newJob())
+	job := claimOne(t, s, "w")
+	exec(t, s.pool, `UPDATE jobs SET lease_expires_at = now() + interval '1 second'`)
+
+	blocker, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := blocker.Exec(ctx, `UPDATE jobs SET updated_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- s.Complete(ctx, job.ID, job.FencingToken) }()
+	waiting := false
+	for start := time.Now(); time.Since(start) < 1500*time.Millisecond; time.Sleep(20 * time.Millisecond) {
+		var n int
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		waiting = waiting || n > 0
+	}
+	if !waiting {
+		t.Fatal("Complete never waited, so this test proved nothing")
+	}
+	if err := blocker.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, <-result, ErrStaleLease)
+}

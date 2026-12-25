@@ -1,6 +1,6 @@
 // Package store holds every job state transition. PostgreSQL is the source of
-// truth, so each transition is one guarded SQL statement: it either applies
-// completely or, if the job has moved on, not at all.
+// truth, so each transition is one guarded statement or transaction: it either
+// applies completely or, if the job has moved on, not at all.
 //
 // All lease and due times come from the PostgreSQL clock. Workers' clocks can
 // disagree with each other, but every comparison here uses the same one.
@@ -124,6 +124,34 @@ func (s *Store) queryJob(ctx context.Context, sql string, args ...any) (Job, err
 	return pgx.CollectExactlyOneRow(rows, scanJob)
 }
 
+// lockThenQuery locks a job's row and then runs sql, which must return one row.
+// Both run in one transaction and one network round trip.
+//
+// The separate lock matters. A statement sees the database as it was when the
+// statement started. If it waits for a row lock midway, the rest of it is out
+// of date: it misses an attempt row that the lock holder has just inserted,
+// and does not notice a lease that expired during the wait. Waiting first means
+// sql starts with a fresh view.
+func lockThenQuery[T any](ctx context.Context, s *Store, scan pgx.RowToFunc[T], id, sql string, args ...any) (T, error) {
+	var result T
+	batch := &pgx.Batch{} // pgx runs a batch as one transaction
+	batch.Queue(`SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE`, id)
+	batch.Queue(sql, args...)
+	br := s.pool.SendBatch(ctx, batch)
+	_, err := br.Exec()
+	if err == nil {
+		var rows pgx.Rows
+		if rows, err = br.Query(); err == nil {
+			result, err = pgx.CollectExactlyOneRow(rows, scan)
+		}
+	}
+	// The transaction commits here, so this error must not be ignored.
+	if closeErr := br.Close(); closeErr != nil {
+		err = closeErr
+	}
+	return result, err
+}
+
 // requestHash covers the type and payload. The type's length is included so
 // that ("ab", "c") and ("a", "bc") differ.
 func requestHash(jobType string, payload []byte) []byte {
@@ -226,7 +254,7 @@ func (s *Store) List(ctx context.Context, tenantID string, status Status, before
 // Cancel moves a queued or running job to cancelled. That removes any lease,
 // so the worker's later result is rejected. Cancelling twice is harmless.
 func (s *Store) Cancel(ctx context.Context, tenantID, id string) (Job, error) {
-	job, err := s.queryJob(ctx, `
+	job, err := lockThenQuery(ctx, s, scanJob, id, `
 		WITH cancelled AS (
 			UPDATE jobs SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL,
 				finished_at = clock_timestamp(), updated_at = clock_timestamp()
