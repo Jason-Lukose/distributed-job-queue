@@ -398,9 +398,12 @@ func TestSubmitRate(t *testing.T) {
 // Replicas share one count, so none of them may work from an old one.
 func TestSubmitRateIsShared(t *testing.T) {
 	t.Parallel()
-	s := newStore(t).WithLimits(Limits{SubmitRate: 1})
-	exec(t, s.pool, `INSERT INTO tenants (tenant_id, tokens, refilled_at) VALUES ('acme', 7, now())`)
-	exec(t, s.pool, `UPDATE tenants SET submit_rate = 10, refilled_at = now() + interval '1 hour'`)
+	s := newStore(t).WithLimits(Limits{SubmitRate: 10})
+	// Stop the refill, so that a slow machine does not earn more tokens.
+	exec(t, s.pool, `CREATE FUNCTION stop_clock() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN NEW.refilled_at = now() + interval '1 hour'; RETURN NEW; END $$`)
+	exec(t, s.pool, `CREATE TRIGGER stop_clock BEFORE INSERT OR UPDATE ON tenants FOR EACH ROW EXECUTE FUNCTION stop_clock()`)
+	exec(t, s.pool, `INSERT INTO tenants (tenant_id, tokens) VALUES ('acme', 7)`)
 	var accepted atomic.Int64
 	var wg sync.WaitGroup
 	for range 30 {
@@ -408,17 +411,13 @@ func TestSubmitRateIsShared(t *testing.T) {
 			switch _, _, err := s.Submit(context.Background(), newJob()); {
 			case err == nil:
 				accepted.Add(1)
-				// Taking a token restarts the clock; stop it again.
-				if _, err := s.pool.Exec(context.Background(), `UPDATE tenants SET refilled_at = now() + interval '1 hour'`); err != nil {
-					t.Error(err)
-				}
 			case !errors.Is(err, ErrTooFast):
 				t.Error(err)
 			}
 		})
 	}
 	wg.Wait()
-	if n := accepted.Load(); n < 7 || n > 9 {
+	if n := accepted.Load(); n != 7 {
 		t.Errorf("accepted %d of 30 submissions with 7 tokens", n)
 	}
 }
