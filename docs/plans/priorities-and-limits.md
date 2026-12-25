@@ -1,10 +1,10 @@
 # Plan: priorities and tenant limits
 
-**Status:** draft, waiting for Jason's approval. No code yet.
+**Status:** approved 2026-12-25 with both recommendations; built. [Results](../results/2026-12-25-priorities-and-limits.md).
 
 **Goal:** urgent jobs start sooner without starving the rest, and no tenant can take over the system.
 
-**Covers:** Q-16 and Q-17. They come before load testing because they change how jobs are submitted and claimed. Finished plans: [Milestone 1](docs/plans/milestone-1.md), [Milestone 2](docs/plans/milestone-2.md), [Milestone 3](docs/plans/milestone-3.md).
+**Covers:** Q-16 and Q-17. They come before load testing because they change how jobs are submitted and claimed. Finished plans: [Milestone 1](milestone-1.md), [Milestone 2](milestone-2.md), [Milestone 3](milestone-3.md).
 
 **Not included:** load targets (Milestone 4), and an API for changing limits. That waits for login (Q-30); without it, any caller could raise their own limit.
 
@@ -55,7 +55,7 @@ Each task is finished only when its proof passes. Test names are what will be cr
 | 2 | Table for tenant limits, columns, and indexes | Q-17 | `store: TestMigrationsUpDownUp` and `TestMigrationYieldsToTraffic`; the previous version's queries still work on the new schema |
 | 3 | Running limit at the claim, and holding jobs | Q-17 | `store: TestRunningLimitHoldsUnderConcurrency`: 20 claimers with `-race` never exceed it; `store: TestHeldJobKeepsAttemptAndDoesNotBlockOthers` |
 | 4 | Restarting held jobs | Q-17, rule 2 | `store: TestEveryEndingFreesAPlace` (success, failure, release, cancel, reap); `scheduler: TestMissedHeldJobIsFound`; `store: TestHeldLowJobIsNotStarved` |
-| 5 | Rate limit in the API | Q-17, Q-03 | `api: TestRateLimitIsSharedByReplicas`; `api: TestRepeatOverLimitReturnsOriginal`; `api: TestOneTenantDoesNotSlowAnother` |
+| 5 | Rate limit in the API | Q-17, Q-03 | `store: TestSubmitRate`, `TestSubmitRateIsShared`; `api: TestRateLimitOverTheWire` |
 | 6 | Autoscaling, metrics, dashboard, and alerts | Q-25, Q-26, Q-28 | `make k8s-lint`, `make alerts`; `make k8s-scale-check` with jobs in all three topics |
 | 7 | Checker: spread jobs over priorities and tenants, and add a fairness check | Q-16, Q-17 | `make fairness-check`: one tenant floods the queue while another submits a few jobs. The flood never exceeds its limit, the other tenant's jobs start promptly, and low jobs finish while high ones keep arriving |
 | 8 | ADRs for priorities and tenant limits; update the README, `docs/ACCEPTANCE.md`, and `CLAUDE.md` | G-01, G-04 | Both requirements map to a passing check |
