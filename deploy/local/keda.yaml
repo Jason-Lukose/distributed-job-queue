@@ -1,5 +1,13 @@
 # KEDA for the local cluster, on the control plane for the same reason as
 # PostgreSQL and Kafka: draining a worker node must not remove it.
+# KEDA has no setting for PostgreSQL's CA, but its PostgreSQL library reads this
+# variable. scripts/k8s.sh copies the CA certificate into the ConfigMap.
+env:
+  - {name: PGSSLROOTCERT, value: /etc/jobqueue/ca/ca.crt}
+volumes:
+  keda:
+    extraVolumes: [{name: jobqueue-ca, configMap: {name: jobqueue-ca}}]
+    extraVolumeMounts: [{name: jobqueue-ca, mountPath: /etc/jobqueue/ca, readOnly: true}]
 operator: &where
   nodeSelector: {node-role.kubernetes.io/control-plane: ""}
   tolerations: [{key: node-role.kubernetes.io/control-plane, effect: NoSchedule}]

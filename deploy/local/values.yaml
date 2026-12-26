@@ -2,9 +2,8 @@
 # Full host names, because KEDA connects from another namespace.
 database:
   host: postgres.jobqueue.svc.cluster.local
-  sslmode: disable
 kafka:
-  brokers: kafka.jobqueue.svc.cluster.local:9092
+  brokers: kafka.jobqueue.svc.cluster.local:9094
 image:
   # Images are loaded into the cluster; a missing one should fail, not be
   # looked up on the internet.

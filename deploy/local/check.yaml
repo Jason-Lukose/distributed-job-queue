@@ -1,11 +1,12 @@
-# The check program, run once inside the cluster by scripts/k8s.sh, which sets its arguments.
+# The check program, run once inside the cluster by scripts/k8s.sh, which sets its
+# arguments. It calls the API over TLS and makes its own API keys in PostgreSQL.
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: check
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 420
+  activeDeadlineSeconds: 900
   template:
     metadata:
       labels: {app.kubernetes.io/name: check}
@@ -16,7 +17,7 @@ spec:
       # Not on a worker node, which the upgrade check drains.
       nodeSelector: {node-role.kubernetes.io/control-plane: ""}
       tolerations: [{key: node-role.kubernetes.io/control-plane, effect: NoSchedule}]
-      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: check
           image: jobqueue-check:local
@@ -24,8 +25,21 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           args: [smoke]
           env:
-            - {name: API_ADDR, value: "jobqueue-api:50051"}
+            - {name: API_ADDR, value: "jobqueue-api:50052"}
+            - {name: TLS_CA_FILE, value: /etc/jobqueue/ca/ca.crt}
+            - {name: PGHOST, value: postgres.jobqueue.svc.cluster.local}
+            - {name: PGUSER, value: jobqueue}
+            - {name: PGDATABASE, value: jobqueue}
+            - {name: PGSSLMODE, value: verify-full}
+            - {name: PGSSLROOTCERT, value: /etc/jobqueue/ca/ca.crt}
+            - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: jobqueue-db, key: password}}}
             - {name: CALLBACK_URL, value: "http://testserver:8080"}
           resources:
             requests: {cpu: 50m, memory: 32Mi}
             limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: ca, mountPath: /etc/jobqueue/ca, readOnly: true}
+      volumes:
+        # The CA only: the check shows no client certificate.
+        - name: ca
+          secret: {secretName: jobqueue-client-tls, defaultMode: 0440, items: [{key: ca.crt, path: ca.crt}]}

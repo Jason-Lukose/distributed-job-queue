@@ -134,8 +134,12 @@ k8s-up: images ## Run the system on a local Kubernetes cluster, or update it
 k8s-smoke: ## Run one job of each type inside the cluster
 	scripts/k8s.sh smoke
 
+.PHONY: k8s-key
+k8s-key: ## Make an API key in the cluster: make k8s-key TENANT=demo
+	@scripts/k8s.sh key '$(TENANT)'
+
 .PHONY: k8s-open
-k8s-open: ## Show the dashboard, alerts, and traces on this machine
+k8s-open: ## Show the status page, dashboard, alerts, and traces on this machine
 	scripts/k8s.sh open
 
 .PHONY: k8s-scale-check
@@ -145,6 +149,10 @@ k8s-scale-check: ## A burst of jobs must add workers, then remove them
 .PHONY: k8s-alert-check
 k8s-alert-check: ## Stop the workers and create a dead job; alerts must arrive
 	scripts/k8s-check.sh alert
+
+.PHONY: k8s-network-check
+k8s-network-check: ## Strangers must be refused, and our own pods let in
+	scripts/k8s-check.sh network
 
 .PHONY: k8s-upgrade-check
 k8s-upgrade-check: ## Upgrade and drain a node under load; no job may be lost
