@@ -1,0 +1,190 @@
+=== 21:54:45 make setup
+go mod download
+=== exit 0 make setup
+(database migrations are not reversed).
+== ready
+=== exit 0 make k8s-up
+=== 21:57:11 make k8s-smoke
+scripts/k8s.sh smoke
+checksum       JOB_STATUS_SUCCEEDED after 1 attempt(s)
+flaky          JOB_STATUS_SUCCEEDED after 1 attempt(s)
+http_callback  JOB_STATUS_SUCCEEDED after 2 attempt(s)
+PASS
+=== exit 0 make k8s-smoke
+=== 21:57:19 make k8s-network-check
+scripts/k8s-check.sh network
+as-check       -> PostgreSQL 5432          open     (expected open)
+as-api         -> PostgreSQL 5432          open     (expected open)
+stranger       -> PostgreSQL 5432          blocked  (expected blocked)
+as-prometheus  -> PostgreSQL 5432          blocked  (expected blocked)
+as-worker      -> Kafka 9094               open     (expected open)
+as-api         -> Kafka 9094               blocked  (expected blocked)
+as-check       -> Kafka 9094               blocked  (expected blocked)
+stranger       -> Kafka 9094               blocked  (expected blocked)
+stranger       -> API (any pod may) 50052  open     (expected open)
+as-prometheus  -> API metrics 9090         open     (expected open)
+stranger       -> API metrics 9090         blocked  (expected blocked)
+stranger       -> status page 8081         blocked  (expected blocked)
+PASS: the network rules let in only those they name
+=== exit 0 make k8s-network-check
+=== 21:57:43 make k8s-scale-check
+scripts/k8s-check.sh scale
+ time  queued  running  workers wanted
+   1s       0        0               2
+   4s      80       16               2
+   7s      80       16               2
+  10s      80       16               2
+  13s      80       16               6
+  16s      48       48               6
+  19s      48       48               6
+  23s      48       48               6
+  26s      48       48               6
+  29s      17       79              12
+  32s      17       79              12
+  35s      17       79              12
+  38s      17       79              12
+  41s      17       79              12
+  44s      17       79              12
+  48s      17       79              12
+  51s      17       79              12
+  54s      17       79              12
+  57s      17       79              12
+  60s      17       79              12
+  63s      10       86              12
+  66s      10       86              12
+  70s      10       86              12
+  73s      10       86              12
+  76s      10       86              12
+  79s      10       86              12
+  82s      10       86              12
+  85s      10       86              12
+  89s      10       86              12
+  92s       4       76              12
+  95s       4       76              12
+  98s       4       76              12
+ 101s       4       76              12
+ 104s       0       48              12
+ 107s       0       48              12
+ 110s       0       48              12
+ 114s       0       48              12
+ 117s       0       48              12
+ 120s       0       17              12
+ 123s       0       17              12
+ 126s       0       17              12
+ 129s       0       17              12
+ 132s       0       17               6
+ 136s       0       17               6
+ 139s       0       17               6
+ 142s       0       17               6
+ 145s       0       17               6
+ 148s       0       17               3
+ 151s       0       16               3
+ 155s       0       16               3
+ 158s       0       16               3
+ 161s       0       16               3
+ 164s       0       16               3
+ 167s       0       16               3
+ 170s       0       16               3
+ 173s       0       16               3
+ 177s       0       16               2
+ 180s       0       16               2
+ 183s       0       10               2
+ 186s       0       10               2
+ 189s       0       10               2
+ 192s       0       10               2
+ 195s       0        9               2
+ 199s       0        9               2
+ 202s       0        9               2
+ 205s       0        9               2
+ 208s       0        9               2
+ 211s       0        9               2
+ 214s       0        9               2
+ 217s       0        9               2
+ 220s       0        9               2
+ 224s       0        9               2
+ 227s       0        9               2
+ 230s       0        9               2
+ 233s       0        9               2
+ 236s       0        9               2
+ 239s       0        9               2
+ 242s       0        5               2
+ 246s       0        5               2
+ 249s       0        5               2
+ 252s       0        5               2
+ 255s       0        5               2
+ 258s       0        3               2
+ 261s       0        3               2
+ 264s       0        3               2
+ 268s       0        3               2
+ 271s       0        3               2
+ 274s       0        3               2
+ 277s       0        3               2
+ 280s       0        3               2
+ 283s       0        3               2
+ 286s       0        0               2
+96 jobs: 0 in the wrong state, 0 used more than one attempt, 12 handed back by a stopping worker
+PASS
+PASS: 2 -> 12 -> 2 workers in 290 s
+=== exit 0 make k8s-scale-check
+=== 22:02:33 make k8s-alert-check
+scripts/k8s-check.sh alert
+1 jobs: 0 in the wrong state, 0 used more than one attempt, 0 handed back by a stopping worker
+PASS
+JobsDying reached Alertmanager after 33 s
+JobsWaitingTooLong reached Alertmanager after 93 s
+1 jobs: 0 in the wrong state, 0 used more than one attempt, 0 handed back by a stopping worker
+PASS
+PASS: both alerts arrived, and the job ran once workers were back
+=== exit 0 make k8s-alert-check
+=== 22:04:15 make k8s-upgrade-check
+scripts/k8s-check.sh upgrade
+== building a0a1dfb
+== going back to a0a1dfb
+== PostgreSQL and Kafka: also accept connections without TLS
+both doors open after 8 s
+== upgrading to this version
+upgraded after 15 s; schema version 7 to 8
+== draining jobqueue-worker
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-cqhxs, kube-system/kube-proxy-gc2nn
+pod/jobqueue-publisher-596d97c965-zqjzl evicted
+pod/jobqueue-scheduler-7b5d786fdc-7xvh5 evicted
+pod/jobqueue-api-56876f549-h7trt evicted
+pod/jobqueue-worker-548bf7d5d6-ssrbq evicted
+pod/jobqueue-api-5f8bc5f567-wh5sw evicted
+pod/jobqueue-worker-6b85bfc794-8tzx5 evicted
+pod/jobqueue-publisher-5cbb85568c-zbm5m evicted
+drained after 36 s
+accepted:              6000
+calls that failed:     34
+succeeded:             6000
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        16
+callbacks:             2000 succeeded, 0 never arrived, 0 repeated
+PASS
+leases expired among attempts started after that: 0
+== shutting the old doors, under load from a client with TLS and a key
+accepted:              1500
+succeeded:             1500
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             500 succeeded, 0 never arrived, 0 repeated
+PASS
+== proving that only TLS and a key are accepted now
+old client, port 50051: FAIL: submit checksum: rpc error: code = DeadlineExceeded desc = context deadline exceeded while waiting for connections to become ready
+old client, port 50052: FAIL: submit checksum: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = "error reading server preface: EOF"
+PostgreSQL without TLS: no pg_hba.conf entry for host "127.0.0.1", user "jobqueue", database "jobqueue", no encryption
+network sessions to PostgreSQL without TLS: 0
+Kafka without TLS: nothing listens on port 9092
+checksum       JOB_STATUS_SUCCEEDED after 1 attempt(s)
+flaky          JOB_STATUS_SUCCEEDED after 1 attempt(s)
+http_callback  JOB_STATUS_SUCCEEDED after 2 attempt(s)
+PASS
+PASS: upgraded from a0a1dfb and drained a node while jobs arrived
+=== exit 0 make k8s-upgrade-check
+=== 22:11:57 done

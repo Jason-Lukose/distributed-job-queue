@@ -1,0 +1,644 @@
+docker compose --profile tools build
+#1 [internal] load local bake definitions
+#1 reading from stdin 5.18kB done
+#1 DONE 0.0s
+
+#2 [certs internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.37kB done
+#2 DONE 0.0s
+
+#3 [testserver internal] load metadata for docker.io/library/golang:1.27.5-alpine
+#3 DONE 0.0s
+
+#4 [testserver internal] load metadata for gcr.io/distroless/static-debian13:nonroot
+#4 DONE 0.1s
+
+#5 [web internal] load .dockerignore
+#5 transferring context: 90B done
+#5 DONE 0.0s
+
+#6 [check build 1/9] FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+#6 resolve docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa 0.0s done
+#6 DONE 0.0s
+
+#7 [migrate base 1/1] FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 done
+#7 DONE 0.0s
+
+#8 [worker internal] load build context
+#8 transferring context: 4.88kB done
+#8 transferring context: 4.88kB done
+#8 DONE 0.0s
+
+#9 [check build 3/9] COPY go.mod go.sum ./
+#9 CACHED
+
+#10 [check build 7/9] COPY internal internal
+#10 CACHED
+
+#11 [check build 9/9] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
+#11 CACHED
+
+#12 [check build 6/9] COPY gen gen
+#12 CACHED
+
+#13 [check build 2/9] WORKDIR /src
+#13 CACHED
+
+#14 [check build 5/9] COPY cmd cmd
+#14 CACHED
+
+#15 [check build 4/9] RUN go mod download
+#15 CACHED
+
+#16 [check build 8/9] COPY migrations migrations
+#16 CACHED
+
+#17 [keys keys 1/1] COPY --from=build /out/keys /app
+#17 CACHED
+
+#18 [check check 1/1] COPY --from=build /out/check /app
+#18 CACHED
+
+#19 [api api 1/1] COPY --from=build /out/api /app
+#19 CACHED
+
+#20 [migrate migrate 1/1] COPY --from=build /out/migrate /app
+#20 CACHED
+
+#21 [publisher publisher 1/1] COPY --from=build /out/publisher /app
+#21 CACHED
+
+#22 [worker worker 1/1] COPY --from=build /out/worker /app
+#22 CACHED
+
+#23 [scheduler scheduler 1/1] COPY --from=build /out/scheduler /app
+#23 CACHED
+
+#24 [testserver testserver 1/1] COPY --from=build /out/testserver /app
+#24 CACHED
+
+#25 [web web 1/1] COPY --from=build /out/web /app
+#25 CACHED
+
+#26 [web] exporting to image
+#26 exporting layers done
+#26 exporting manifest sha256:666afb6c6baecf56cd9738b09629f834e981d7c1ab0481389fc9b61e9e88045b done
+#26 exporting config sha256:a57e9681be45c7b7bfb47360c1bd16ebb2575eb7c90e5952b454a9a20162f00d 0.0s done
+#26 exporting attestation manifest sha256:4742c81c50ff832e3b41c57832e4326d5fc8283b56a96de8c4dc088a60f280b8 0.1s done
+#26 exporting manifest list sha256:0e3eb52baf07ee4af7c9173279222fd6faea540517efd61ec4ef0d81c840ea45
+#26 ...
+
+#27 [api] exporting to image
+#27 exporting layers done
+#27 exporting manifest sha256:2557f20b2dcf6315a52fc8bb2eaf9ba632d87e37c277d077552bf3a1470cd781 done
+#27 exporting config sha256:af503635f2c36397fda63a3b1c3073332c1b49dba0159a96a8130bd17b65e208 done
+#27 exporting attestation manifest sha256:51c5559aafbf338f1b5f13a604e7d46937527432e814e34feaa96d5dd1c865ea 0.1s done
+#27 exporting manifest list sha256:90974cbfd63f26829bb2dc76a4ebb302a16892a05c3b1d2b20115476093bd28a 0.0s done
+#27 naming to docker.io/library/jobqueue-api:local 0.0s done
+#27 unpacking to docker.io/library/jobqueue-api:local 0.0s done
+#27 DONE 0.2s
+
+#28 [check] exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:f8b581ba2f912c22556d5a620fcd04a2567465945cf276303b3a73ee6b4652cc done
+#28 exporting config sha256:706ac86c1878be768342e639729e066d61205313740668b4a45e37d51c4d1ac5 done
+#28 exporting attestation manifest sha256:459576d18d994d6dfa74dbb6ea4e0ac5ed2cbfcb68fc03e39ec5764d89b575e9 0.1s done
+#28 exporting manifest list sha256:287071fec86758b9688127779465b074c6068bb1f1ba55610f65aa77cfc1b7fe 0.0s done
+#28 naming to docker.io/library/jobqueue-check:local 0.0s done
+#28 unpacking to docker.io/library/jobqueue-check:local 0.0s done
+#28 DONE 0.2s
+
+#29 [keys] exporting to image
+#29 exporting layers done
+#29 exporting manifest sha256:788ae1096c6884fb3797880800d4ab1a907a4559ca88d756b9f0d4a10cf501d8 done
+#29 exporting config sha256:6d2ee0bca2d4c444bccadf5ba809b593a79c8d8dbd0eb41259c49e23b9f04a28 done
+#29 exporting attestation manifest sha256:27c7e33855f20b123fd6d636d9a8d47c93a0db0aa25ffbd6412de351f07f216f 0.1s done
+#29 exporting manifest list sha256:cd52a906172ec8ea9135cb6bb44ba77b4e86e550e4b58ffd0b20e570ec9526f2 0.0s done
+#29 naming to docker.io/library/jobqueue-keys:local 0.0s done
+#29 unpacking to docker.io/library/jobqueue-keys:local 0.0s done
+#29 DONE 0.2s
+
+#30 [migrate] exporting to image
+#30 exporting layers done
+#30 exporting manifest sha256:33b2e8b0c9d32cb7a4b671a6963f40fc0f654c18c0d930aa678d73f4a17c3a0f done
+#30 exporting config sha256:f403825b289a040ed7f1ca6ef632084d1bd017bd1813b73a4fec3f4b350cdc22 done
+#30 exporting attestation manifest sha256:43e750094785cda76e6c7037bf0760975c9067e0cf731b383c19904857717f62 0.1s done
+#30 exporting manifest list sha256:a8fa010690d9abe063ea88b7ff145241da6ff74022a8b00f51d42630f3d5a00f 0.0s done
+#30 naming to docker.io/library/jobqueue-migrate:local 0.0s done
+#30 unpacking to docker.io/library/jobqueue-migrate:local 0.0s done
+#30 DONE 0.3s
+
+#26 [web] exporting to image
+#26 exporting manifest list sha256:0e3eb52baf07ee4af7c9173279222fd6faea540517efd61ec4ef0d81c840ea45 0.0s done
+#26 naming to docker.io/library/jobqueue-web:local done
+#26 unpacking to docker.io/library/jobqueue-web:local 0.1s done
+#26 DONE 0.3s
+
+#31 [publisher] exporting to image
+#31 exporting layers done
+#31 exporting manifest sha256:787f67f84b21cef4a9a7af7fd6f91d6ed803769b365f2da3f578ef1201457c48 done
+#31 exporting config sha256:e085f4cb71f0f8c64f7636700c065a4c8969b83554772cabbef2cb14ee5667a4 done
+#31 exporting attestation manifest sha256:596ede9e9ade9810701bde624899df2437ef14f770a6cb8577aa810e1aab4ebc 0.1s done
+#31 exporting manifest list sha256:3a66ed2e120f57f594ed6b397189332aed63f7714646d3e1c4a10ad950d2a303 0.0s done
+#31 naming to docker.io/library/jobqueue-publisher:local 0.0s done
+#31 unpacking to docker.io/library/jobqueue-publisher:local 0.1s done
+#31 DONE 0.3s
+
+#32 [testserver] exporting to image
+#32 exporting layers done
+#32 exporting manifest sha256:ad66302cc532f6bdcd85e12b625e3071ffa0278e3be554fcfdaa34bb72623799 done
+#32 exporting config sha256:bcb9dc207bc61dcb0f8bbda9113632c3a09fc422493a477f2bfb0d7ff7e12f35 done
+#32 exporting attestation manifest sha256:5b5a1c9aa5763d1b33a21b40b01790b9791f3cfc580a2cc0785c94421c10218e 0.1s done
+#32 exporting manifest list sha256:27885f4953b166368b749e6b614ca5550dc7502a457e93534b2ccca77f14bde9 0.0s done
+#32 naming to docker.io/library/jobqueue-testserver:local done
+#32 unpacking to docker.io/library/jobqueue-testserver:local 0.1s done
+#32 DONE 0.3s
+
+#33 [worker] exporting to image
+#33 exporting layers done
+#33 exporting manifest sha256:392f78b77f2c926f7b9d37ca08bc87831d870ffe4573d657df6b71f12fb80ea6 done
+#33 exporting config sha256:922a1826167ace41c59c205910b8ef4d17a381ef6e4b4cda876fb863ca8a4ce3 done
+#33 exporting attestation manifest sha256:425224ce885ba2611753a221fcb4bf06105f891b8c1756f0a8d75c4f0aee3410 0.1s done
+#33 exporting manifest list sha256:668d0d0518df166aa6789d8f06183dc3233103389b12130c1f8409f7e1eb9b87 0.0s done
+#33 naming to docker.io/library/jobqueue-worker:local 0.0s done
+#33 unpacking to docker.io/library/jobqueue-worker:local 0.1s done
+#33 DONE 0.3s
+
+#34 [scheduler] exporting to image
+#34 exporting layers done
+#34 exporting manifest sha256:dab602aeb51584a23e2333e7cacbd4166738ce173837b05f566690700a8599f8 done
+#34 exporting config sha256:19f6fb1b95f0228612e336e5f8c0f6d2b3540fc10f1419c79be97c2c0abbfb3a done
+#34 exporting attestation manifest sha256:a3c44569046abe49b0d73d9f00568eb09ad0337c12817b9804ce4a3e44f09dbc 0.1s done
+#34 exporting manifest list sha256:7b102f8ed6600babd8d88a5099328ec1e7bb7bea44fde2e5dc3f0bac0c937f29 0.0s done
+#34 naming to docker.io/library/jobqueue-scheduler:local done
+#34 unpacking to docker.io/library/jobqueue-scheduler:local 0.1s done
+#34 DONE 0.3s
+
+#35 [certs internal] load metadata for gcr.io/distroless/static-debian13:latest
+#35 ...
+
+#36 [check] resolving provenance for metadata file
+#36 DONE 0.2s
+
+#37 [migrate] resolving provenance for metadata file
+#37 DONE 0.1s
+
+#38 [api] resolving provenance for metadata file
+#38 DONE 0.2s
+
+#39 [publisher] resolving provenance for metadata file
+#39 DONE 0.1s
+
+#40 [keys] resolving provenance for metadata file
+#40 DONE 0.2s
+
+#41 [web] resolving provenance for metadata file
+#41 DONE 0.1s
+
+#42 [worker] resolving provenance for metadata file
+#42 DONE 0.1s
+
+#43 [testserver] resolving provenance for metadata file
+#43 DONE 0.0s
+
+#44 [scheduler] resolving provenance for metadata file
+#44 DONE 0.0s
+
+#35 [certs internal] load metadata for gcr.io/distroless/static-debian13:latest
+#35 DONE 1.1s
+
+#5 [certs internal] load .dockerignore
+#5 CACHED
+
+#8 [certs internal] load build context
+#8 DONE 0.0s
+
+#6 [certs build 1/9] FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+#6 resolve docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa 0.0s done
+#6 DONE 0.0s
+
+#45 [certs certs 1/2] FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
+#45 resolve gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a 0.0s done
+#45 DONE 0.0s
+
+#13 [certs build 2/9] WORKDIR /src
+#13 CACHED
+
+#11 [certs build 9/9] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
+#11 CACHED
+
+#10 [certs build 7/9] COPY internal internal
+#10 CACHED
+
+#12 [certs build 6/9] COPY gen gen
+#12 CACHED
+
+#15 [certs build 4/9] RUN go mod download
+#15 CACHED
+
+#9 [certs build 3/9] COPY go.mod go.sum ./
+#9 CACHED
+
+#16 [certs build 8/9] COPY migrations migrations
+#16 CACHED
+
+#14 [certs build 5/9] COPY cmd cmd
+#14 CACHED
+
+#46 [certs certs 2/2] COPY --from=build /out/certs /app
+#46 CACHED
+
+#47 [certs] exporting to image
+#47 exporting layers 0.0s done
+#47 exporting manifest sha256:b46f515c766e8bd3ac067ee32551e20257a4f75794fbd5bf33d15aa0e91e1aae done
+#47 exporting config sha256:0e2548f256c7c1ada79dfd014206cdf9316989f6c4d9bf136e460fdd9a5e1aa0 done
+#47 exporting attestation manifest sha256:c8239da6d7e9537cfae82c5fd8d87b3fbc96b3aa17a71910e242bd8b8c2e1f2c 0.0s done
+#47 exporting manifest list sha256:f057befaf067bdf30b56b41e10ad1a94ec8e2c0536e630cc40cd04ae21b21065 done
+#47 naming to docker.io/library/jobqueue-certs:local done
+#47 unpacking to docker.io/library/jobqueue-certs:local 0.0s done
+#47 DONE 0.1s
+
+#48 [certs] resolving provenance for metadata file
+#48 DONE 0.0s
+
+== postgres, run 1 ==
+accepted:              1200
+calls that failed:     834
+succeeded:             1200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        40
+callbacks:             400 succeeded, 0 never arrived, 0 repeated
+PASS
+recovery:              no service restarted
+announced again:       0
+
+== workers, run 1 ==
+killed 2 of 4 workers, for good
+accepted:              2100
+succeeded:             2100
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        20
+callbacks:             700 succeeded, 0 never arrived, 0 repeated
+PASS
+recovery:              all 20 lost jobs running again after 31.0 s; no job waited over 1 s after 32.0 s
+announced again:       0
+
+== pause, run 1 ==
+froze a worker until others had finished its jobs
+accepted:              2100
+succeeded:             2100
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        11
+callbacks:             700 succeeded, 0 never arrived, 0 repeated
+PASS
+late results:          PostgreSQL refused 1 results and 10 heartbeats; the worker itself gave up 0
+worked again:          327 jobs after it was unfrozen
+announced again:       0
+
+== duplicates, run 1 ==
+accepted:              1200
+succeeded:             1200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             400 succeeded, 0 never arrived, 0 repeated
+PASS
+messages:              2606 for 1200 jobs
+announced again:       0
+
+== kafka, run 1 ==
+announcements waiting after 60 s without Kafka: 1847
+accepted:              2700
+succeeded:             2699
+dead:                  1
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             900 succeeded, 0 never arrived, 0 repeated
+PASS
+recovery:              backlog of the outage started within 43.4 s of Kafka's return
+announced again:       0
+
+== scheduler, run 1 ==
+accepted:              300
+leader 580915c2f342 killed; b77a506cf280 took over
+succeeded:             300
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        2
+callbacks:             100 succeeded, 0 never arrived, 0 repeated
+PASS
+announced again:       0
+
+== publisher, run 1 ==
+accepted:              300
+accepted:              200
+announcements waiting while the publisher is down: 200
+succeeded:             300
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             100 succeeded, 0 never arrived, 0 repeated
+PASS
+succeeded:             199
+dead:                  1
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             66 succeeded, 0 never arrived, 0 repeated
+PASS
+announced again:       0
+
+== kafka-wipe, run 1 ==
+accepted:              300
+accepted:              200
+announcements waiting while kafka is down: 201
+succeeded:             200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             66 succeeded, 0 never arrived, 0 repeated
+PASS
+succeeded:             300
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             100 succeeded, 0 never arrived, 0 repeated
+PASS
+announced again:       201
+
+== postgres, run 2 ==
+accepted:              1200
+calls that failed:     843
+succeeded:             1200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        32
+callbacks:             400 succeeded, 0 never arrived, 0 repeated
+PASS
+recovery:              no service restarted
+announced again:       0
+
+== pause, run 2 ==
+froze a worker until others had finished its jobs
+accepted:              2100
+succeeded:             2099
+dead:                  1
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        12
+callbacks:             700 succeeded, 0 never arrived, 0 repeated
+PASS
+late results:          PostgreSQL refused 2 results and 10 heartbeats; the worker itself gave up 0
+worked again:          362 jobs after it was unfrozen
+announced again:       0
+
+== workers, run 2 ==
+killed 2 of 4 workers, for good
+accepted:              2100
+succeeded:             2100
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        20
+callbacks:             700 succeeded, 0 never arrived, 0 repeated
+PASS
+recovery:              all 20 lost jobs running again after 31.7 s; no job waited over 1 s after 33.8 s
+announced again:       0
+
+== duplicates, run 2 ==
+accepted:              1200
+succeeded:             1200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             400 succeeded, 0 never arrived, 0 repeated
+PASS
+messages:              2622 for 1200 jobs
+announced again:       0
+
+== scheduler, run 2 ==
+accepted:              300
+leader 7b6a3b8bd15b killed; 66a302c57a2b took over
+succeeded:             300
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        2
+callbacks:             100 succeeded, 0 never arrived, 0 repeated
+PASS
+announced again:       0
+
+== kafka, run 2 ==
+announcements waiting after 60 s without Kafka: 1830
+accepted:              2700
+succeeded:             2700
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             900 succeeded, 0 never arrived, 0 repeated
+PASS
+recovery:              backlog of the outage started within 43.2 s of Kafka's return
+announced again:       0
+
+== publisher, run 2 ==
+accepted:              300
+accepted:              200
+announcements waiting while the publisher is down: 200
+succeeded:             200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             66 succeeded, 0 never arrived, 0 repeated
+PASS
+succeeded:             300
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             100 succeeded, 0 never arrived, 0 repeated
+PASS
+announced again:       0
+
+== kafka-wipe, run 2 ==
+accepted:              300
+accepted:              200
+announcements waiting while kafka is down: 203
+succeeded:             200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             66 succeeded, 0 never arrived, 0 repeated
+PASS
+succeeded:             300
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             100 succeeded, 0 never arrived, 0 repeated
+PASS
+announced again:       223
+
+== postgres, run 3 ==
+accepted:              1200
+calls that failed:     838
+succeeded:             1200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        40
+callbacks:             400 succeeded, 0 never arrived, 0 repeated
+PASS
+recovery:              no service restarted
+announced again:       0
+
+== pause, run 3 ==
+froze a worker until others had finished its jobs
+accepted:              2100
+succeeded:             2100
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        12
+callbacks:             700 succeeded, 0 never arrived, 0 repeated
+PASS
+late results:          PostgreSQL refused 2 results and 10 heartbeats; the worker itself gave up 0
+worked again:          278 jobs after it was unfrozen
+announced again:       0
+
+== workers, run 3 ==
+killed 2 of 4 workers, for good
+accepted:              2100
+succeeded:             2100
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        20
+callbacks:             700 succeeded, 0 never arrived, 0 repeated
+PASS
+recovery:              all 20 lost jobs running again after 30.9 s; no job waited over 1 s after 32.0 s
+announced again:       0
+
+== duplicates, run 3 ==
+accepted:              1200
+succeeded:             1200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             400 succeeded, 0 never arrived, 0 repeated
+PASS
+messages:              2642 for 1200 jobs
+announced again:       0
+
+== kafka, run 3 ==
+announcements waiting after 60 s without Kafka: 1854
+accepted:              2700
+succeeded:             2700
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             900 succeeded, 0 never arrived, 0 repeated
+PASS
+recovery:              backlog of the outage started within 43.4 s of Kafka's return
+announced again:       0
+
+== scheduler, run 3 ==
+accepted:              300
+leader 0c9474099539 killed; 72ec0e177cf1 took over
+succeeded:             300
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        2
+callbacks:             100 succeeded, 0 never arrived, 0 repeated
+PASS
+announced again:       0
+
+== publisher, run 3 ==
+accepted:              300
+accepted:              200
+announcements waiting while the publisher is down: 200
+succeeded:             200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             66 succeeded, 0 never arrived, 0 repeated
+PASS
+succeeded:             300
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             100 succeeded, 0 never arrived, 0 repeated
+PASS
+announced again:       0
+
+== kafka-wipe, run 3 ==
+accepted:              300
+accepted:              200
+announcements waiting while kafka is down: 201
+succeeded:             200
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             66 succeeded, 0 never arrived, 0 repeated
+PASS
+succeeded:             300
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             100 succeeded, 0 never arrived, 0 repeated
+PASS
+announced again:       227

@@ -22,6 +22,7 @@ flowchart LR
 - **[PostgreSQL holds the truth](adr/0001-postgresql-is-the-source-of-truth.md); Kafka only delivers.** The job and a note to announce it are [saved in one transaction](adr/0007-transactional-outbox.md). *Given up:* every state change costs a database write, and nothing works while PostgreSQL is down.
 - **[Leases with fencing tokens](adr/0002-leases-and-fencing-tokens.md).** A worker that stops renewing its lease loses the job, and its late result is refused. *Given up:* recovery waits for the lease to expire, and the token cannot stop an old worker from sending a webhook.
 - **[At-least-once delivery](adr/0003-at-least-once-delivery.md).** A job may run more than once. *Given up:* receivers must ignore repeats, or they can see an effect twice.
+- **[An API key for each caller](adr/0016-api-keys.md), and [TLS](adr/0017-tls.md) wherever jobs travel.** A key works for one tenant only. *Given up:* the API remembers a key for 30 seconds, so a revoked key works that much longer.
 
 ## Measured results
 
@@ -29,8 +30,8 @@ Speed was measured on a laptop with a simulated slow disk. A real server will di
 
 | Question | Result |
 |---|---|
-| 1,000 submissions a second for 10 minutes? | All accepted in three runs; median p99 latency [9.8 ms](results/2026-12-25-m4-load.md#result) |
-| Jobs lost in failure tests? | [None in 27 runs](results/2026-12-25-m4-failures.md): 40,800 accepted, 40,797 succeeded, 3 ended dead after failing on purpose |
+| 1,000 submissions a second for 10 minutes? | All accepted in three runs; median p99 latency [13.8 ms](results/2026-12-25-m5-login-and-tls.md#speed) |
+| Jobs lost in failure tests? | [None in 25 runs](results/2026-12-25-m5-login-and-tls.md#failure-tests): 39,300 accepted, 39,297 succeeded, 3 ended dead after using all their attempts |
 
 ## One bottleneck, found and fixed
 

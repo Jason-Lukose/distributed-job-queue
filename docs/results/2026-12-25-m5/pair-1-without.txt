@@ -1,0 +1,305 @@
+docker compose --profile tools build
+#1 [internal] load local bake definitions
+#1 reading from stdin 3.77kB done
+#1 DONE 0.0s
+
+#2 [testserver internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.04kB done
+#2 DONE 0.0s
+
+#3 [check internal] load metadata for docker.io/library/golang:1.27.5-alpine
+#3 DONE 0.0s
+
+#4 [check internal] load metadata for gcr.io/distroless/static-debian13:nonroot
+#4 DONE 0.0s
+
+#5 [publisher internal] load .dockerignore
+#5 transferring context: 90B done
+#5 DONE 0.0s
+
+#6 [scheduler base 1/1] FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 done
+#6 DONE 0.0s
+
+#7 [scheduler build 1/9] FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+#7 resolve docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa done
+#7 DONE 0.0s
+
+#8 [worker internal] load build context
+#8 transferring context: 364.31kB done
+#8 DONE 0.0s
+
+#9 [testserver build 2/9] WORKDIR /src
+#9 CACHED
+
+#10 [testserver build 3/9] COPY go.mod go.sum ./
+#10 CACHED
+
+#11 [scheduler build 4/9] RUN go mod download
+#11 CACHED
+
+#12 [api build 5/9] COPY cmd cmd
+#12 DONE 0.0s
+
+#13 [api build 6/9] COPY gen gen
+#13 DONE 0.0s
+
+#14 [scheduler build 7/9] COPY internal internal
+#14 DONE 0.1s
+
+#15 [check build 8/9] COPY migrations migrations
+#15 DONE 0.0s
+
+#16 [migrate build 9/9] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
+#16 DONE 5.4s
+
+#6 [testserver base 1/1] FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 CACHED
+
+#17 [migrate migrate 1/1] COPY --from=build /out/migrate /app
+#17 CACHED
+
+#18 [worker worker 1/1] COPY --from=build /out/worker /app
+#18 CACHED
+
+#19 [check check 1/1] COPY --from=build /out/check /app
+#19 DONE 0.0s
+
+#20 [publisher publisher 1/1] COPY --from=build /out/publisher /app
+#20 CACHED
+
+#21 [publisher] exporting to image
+#21 exporting layers done
+#21 ...
+
+#22 [testserver testserver 1/1] COPY --from=build /out/testserver /app
+#22 CACHED
+
+#23 [api api 1/1] COPY --from=build /out/api /app
+#23 CACHED
+
+#24 [scheduler scheduler 1/1] COPY --from=build /out/scheduler /app
+#24 CACHED
+
+#25 [migrate] exporting to image
+#25 exporting layers done
+#25 exporting manifest sha256:1eac4099391e9ddaade920f47b59f9fcbf48a44c33fae98cfa98910ecc9a7fce done
+#25 exporting config sha256:747f540dd9e281ecc1f3e3daa95e6c55444cee4f395e2a32e454bce8fe8e92cb done
+#25 exporting attestation manifest sha256:43f8e979fcfc0736c7f384f06eb6c4d5af2f0ff4abd59cf952e8067a621bf276 0.0s done
+#25 exporting manifest list sha256:035166740bd5e7b4038f67aff88f3ea4c4ff8bce7941560a5192bb1dc1377e93 0.0s done
+#25 naming to docker.io/library/jobqueue-migrate:local 0.0s done
+#25 unpacking to docker.io/library/jobqueue-migrate:local 0.0s done
+#25 DONE 0.2s
+
+#21 [publisher] exporting to image
+#21 exporting manifest sha256:acf059fccc93dec1c41ca99c7631b920084818cc3e0005b940cb326067763cd7 done
+#21 exporting config sha256:06356e7118602718d1e635d2c58ee4a6ca87d0e3b6a474c0d8b414dd609220a4 done
+#21 exporting attestation manifest sha256:301f4688bc4634049b4fbf87194634857eeba498614b5fd5fdb14a69738dc2e3 0.0s done
+#21 exporting manifest list sha256:4461d854b68b26f0d0e38850dd556ffdf053bb9ad8c1730df0d39831b1f94457 0.0s done
+#21 naming to docker.io/library/jobqueue-publisher:local
+#21 ...
+
+#26 [worker] exporting to image
+#26 exporting layers done
+#26 exporting manifest sha256:f4ecc39c1051885d867b78a6895f5582705af4932a95322a0c218ea4b57f6e57 done
+#26 exporting config sha256:d1af0b1508ec01bb516d80ff25ddba33b547a7e7960536881c69c2afd742a5a2 done
+#26 exporting attestation manifest sha256:11fb82a3e0427474630b99c857c609bf770c135b408bfd3462070ca12843449f 0.0s done
+#26 exporting manifest list sha256:9a8e15fe33a8197dd273ef11d56d2c8354354eb63546d405121beede24b26aa1 0.0s done
+#26 naming to docker.io/library/jobqueue-worker:local done
+#26 unpacking to docker.io/library/jobqueue-worker:local 0.0s done
+#26 DONE 0.2s
+
+#21 [publisher] exporting to image
+#21 naming to docker.io/library/jobqueue-publisher:local 0.0s done
+#21 unpacking to docker.io/library/jobqueue-publisher:local 0.0s done
+#21 DONE 0.2s
+
+#27 [migrate] resolving provenance for metadata file
+#27 DONE 0.0s
+
+#28 [testserver] exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:fa22306fa3eb24a33b5f83e492c37472ab220e93681e40c2bd895f9a6684bedc done
+#28 exporting config sha256:eba3bbcb4a0b5a79da0f739b915b3ef3966b816c751a714674f2c0df92d4d76a done
+#28 exporting attestation manifest sha256:8475853af8392f34390eada5f2d751f4efea1b797d9224a069895c4a1a3f425c 0.1s done
+#28 exporting manifest list sha256:8d7d3e6e0d05db77594b358898c5f00e211d18c4370d1f718e47ac50870a2d41 0.0s done
+#28 naming to docker.io/library/jobqueue-testserver:local done
+#28 unpacking to docker.io/library/jobqueue-testserver:local 0.0s done
+#28 DONE 0.2s
+
+#29 [api] exporting to image
+#29 exporting layers done
+#29 exporting manifest sha256:2ff0222661c93b270ec2afff9dd95f289ba4e7848a1b02a16fe3e8767b2548ce done
+#29 exporting config sha256:d8a17e26bfcb1c66bf8326000caddfebb56f12df6350cb9708991568d60a4e96 done
+#29 exporting attestation manifest sha256:9f51c717d03783be58a1dbea13830930cfa481f2bb5fd9d85f8964fe70f6a6fc 0.0s done
+#29 exporting manifest list sha256:31361397f8bc61c79177b2a21b1bedfc2db7e4959cdf6f56a007f9f1df5b13e2 0.0s done
+#29 naming to docker.io/library/jobqueue-api:local done
+#29 unpacking to docker.io/library/jobqueue-api:local 0.0s done
+#29 DONE 0.2s
+
+#30 [scheduler] exporting to image
+#30 exporting layers done
+#30 exporting manifest sha256:b075c573b81355f37b1fd8636232af8707b47fcd493b2e4d2c3cc5eaed89d30b done
+#30 exporting config sha256:98dc8b0c076c297ed5669c071d30f3bdab6546d84ee0360e5e22fc7835f0dff8 done
+#30 exporting attestation manifest sha256:8c0ff1809caa34c8283f82d2b77cb9fb41b789199ae67000b86294cc6640dc75 0.1s done
+#30 exporting manifest list sha256:59726d41bd6eae75d8d3541a4641183117d11383c1da8b9b6060bfe5a7d630dd 0.0s done
+#30 naming to docker.io/library/jobqueue-scheduler:local done
+#30 unpacking to docker.io/library/jobqueue-scheduler:local 0.0s done
+#30 DONE 0.2s
+
+#31 [worker] resolving provenance for metadata file
+#31 DONE 0.0s
+
+#32 [publisher] resolving provenance for metadata file
+#32 DONE 0.0s
+
+#33 [testserver] resolving provenance for metadata file
+#33 DONE 0.1s
+
+#34 [api] resolving provenance for metadata file
+#34 DONE 0.0s
+
+#35 [scheduler] resolving provenance for metadata file
+#35 DONE 0.0s
+
+#36 [check] exporting to image
+#36 exporting layers 0.5s done
+#36 exporting manifest sha256:3993ccaef88b0c7ade5f346f782d8d7b08f1b79ab72734924ccc7a0cc1c2dfb5 done
+#36 exporting config sha256:24df2ad4ea0a0ba827f6b39d4f2333ef5b4624e7e66ce937bd99dcf2de6f3881 done
+#36 exporting attestation manifest sha256:dfddff359ce4f93e50fa6ea3fc404679958f39416a36f15312a7efb2805d298f 0.0s done
+#36 exporting manifest list sha256:a2e55b3a81961220b85f3390fe121612065c57dc75a56f6abee1e231f3596ce9
+#36 exporting manifest list sha256:a2e55b3a81961220b85f3390fe121612065c57dc75a56f6abee1e231f3596ce9 done
+#36 naming to docker.io/library/jobqueue-check:local done
+#36 unpacking to docker.io/library/jobqueue-check:local 0.1s done
+#36 DONE 0.7s
+
+#37 [check] resolving provenance for metadata file
+#37 DONE 0.0s
+scripts/bench.sh 1000 300s
+date:      2026-12-26 05:09 UTC
+commit:    a0a1dfb with uncommitted changes
+hardware:  Apple M5 Pro; Docker 29.6.1 with 15 CPUs and 8320815104 bytes of memory
+command:   DISK_MS=3 WATCH=1 K6=0 ANALYZE=1 API_CONNS=20 scripts/bench.sh 1000 300s
+workers:   4 with 8 slots each
+
+row counts refreshed after the warm-up: true
+planned:        1000 a second for 5m0s
+accepted:       300000 of 300000 (1000.0 a second)
+not accepted:   0; 0 more needed a second try
+latency ms:     p50 6.5, p95 8.6, p99 10.2, max 49.8
+  without the generator's own delay: p50 5.8, p99 9.3
+SLOW at 4.5 s: 8 calls, worst 33 ms
+SLOW at 10.1 s: 6 calls, worst 33 ms
+SLOW at 20.8 s: 12 calls, worst 38 ms
+SLOW at 26.4 s: 8 calls, worst 35 ms
+SLOW at 32.0 s: 8 calls, worst 35 ms
+SLOW at 37.5 s: 8 calls, worst 34 ms
+SLOW at 43.0 s: 11 calls, worst 37 ms
+SLOW at 48.6 s: 11 calls, worst 38 ms
+SLOW at 50.7 s: 7 calls, worst 34 ms
+SLOW at 59.7 s: 7 calls, worst 34 ms
+SLOW at 70.8 s: 8 calls, worst 35 ms
+SLOW at 76.4 s: 7 calls, worst 33 ms
+SLOW at 81.0 s: 11 calls, worst 38 ms
+SLOW at 86.3 s: 10 calls, worst 36 ms
+SLOW at 91.9 s: 9 calls, worst 36 ms
+SLOW at 97.5 s: 6 calls, worst 36 ms
+SLOW at 103.0 s: 29 calls, worst 50 ms
+SLOW at 108.6 s: 12 calls, worst 39 ms
+SLOW at 114.1 s: 11 calls, worst 40 ms
+SLOW at 119.7 s: 8 calls, worst 34 ms
+SLOW at 125.3 s: 9 calls, worst 37 ms
+SLOW at 130.8 s: 12 calls, worst 39 ms
+SLOW at 136.4 s: 16 calls, worst 42 ms
+SLOW at 140.8 s: 13 calls, worst 40 ms
+SLOW at 146.0 s: 25 calls, worst 46 ms
+SLOW at 151.6 s: 8 calls, worst 36 ms
+SLOW at 157.1 s: 12 calls, worst 37 ms
+SLOW at 162.7 s: 14 calls, worst 40 ms
+SLOW at 168.2 s: 10 calls, worst 35 ms
+SLOW at 173.8 s: 10 calls, worst 37 ms
+SLOW at 178.8 s: 11 calls, worst 37 ms
+SLOW at 184.4 s: 9 calls, worst 35 ms
+SLOW at 189.9 s: 11 calls, worst 37 ms
+SLOW at 195.5 s: 9 calls, worst 35 ms
+SLOW at 197.6 s: 29 calls, worst 50 ms
+SLOW at 198.0 s: 16 calls, worst 41 ms
+SLOW at 198.6 s: 16 calls, worst 42 ms
+SLOW at 199.0 s: 27 calls, worst 43 ms
+SLOW at 200.8 s: 11 calls, worst 37 ms
+SLOW at 206.0 s: 8 calls, worst 35 ms
+SLOW at 211.4 s: 8 calls, worst 35 ms
+SLOW at 216.9 s: 11 calls, worst 36 ms
+SLOW at 222.5 s: 10 calls, worst 37 ms
+SLOW at 228.0 s: 11 calls, worst 36 ms
+SLOW at 233.5 s: 11 calls, worst 37 ms
+SLOW at 239.1 s: 8 calls, worst 35 ms
+SLOW at 244.6 s: 9 calls, worst 37 ms
+SLOW at 250.1 s: 14 calls, worst 41 ms
+SLOW at 255.6 s: 10 calls, worst 36 ms
+SLOW at 260.0 s: 9 calls, worst 36 ms
+SLOW at 265.1 s: 15 calls, worst 40 ms
+SLOW at 270.5 s: 8 calls, worst 35 ms
+SLOW at 276.0 s: 10 calls, worst 37 ms
+SLOW at 281.5 s: 6 calls, worst 38 ms
+SLOW at 281.6 s: 6 calls, worst 35 ms
+SLOW at 287.1 s: 13 calls, worst 38 ms
+SLOW at 292.6 s: 11 calls, worst 37 ms
+SLOW at 298.2 s: 6 calls, worst 35 ms
+generator late: p99 1.5 ms, max 5.4 ms
+time to start:  p50 0.105 s, p99 0.198 s after acceptance
+backlog clear:  0.2 s after the last submission
+lost:           0 missing, 0 unfinished, 0 dead
+stored without a reply reaching the client: 0
+
+   from   accepted/s   finished/s   backlog at end   p99 ms
+     0s         1000          996              106      9.1
+    30s         1000         1000              107      9.3
+    60s         1000         1000              114      9.1
+    90s         1000         1000              106     10.1
+   120s         1000          999              123      9.5
+   150s         1000         1000              116     10.4
+   180s         1000         1000              118     19.9
+   210s         1000         1000              118     10.2
+   240s         1000         1000              122     10.1
+   270s         1000         1001              105     10.2
+   300s            0            4                0      0.0
+PASS
+
+CPU, average of the busiest half of the samples (100% is one core):
+     79%  postgres-1
+     25%  api-1
+     18%  kafka-1
+     16%  check
+      8%  worker-2
+      7%  worker-4
+      7%  worker-3
+      7%  worker-1
+      1%  publisher-1
+      0%  testserver-1
+      0%  scheduler-2
+      0%  scheduler-1
+
+What busy PostgreSQL connections were doing (share of samples):
+    82%  LWLock:WALWrite
+     7%  IO:WalSync
+     7%  Lock:advisory
+     3%  running
+     1%  Client:ClientRead
+     0%  LWLock:BufferContent
+     0%  Timeout:SpinDelay
+     0%  LWLock:LockManager
+
+Statements that took the most time:
+  total s    calls  mean ms  statement
+      297    78830     3.77  SELECT pg_advisory_xact_lock($1, tenant) FROM ( SELECT DISTINCT hashtext(tenant_id) AS ten
+       38   302000     0.13  WITH job AS ( UPDATE jobs SET lease_owner = $5, lease_expires_at = $6, updated_at = clock_
+       26   289747     0.09  WITH new AS ( SELECT COALESCE($8::timestamptz, now()) AS run_at, $6::smallint AS priority,
+       21    78830     0.27  WITH due AS ( SELECT id, tenant_id, COALESCE(hold_rank, (run_at + CASE priority WHEN $6 TH
+        8   302000     0.03  SELECT $2 FROM jobs WHERE id = $1 FOR UPDATE
+        8   302000     0.03  INSERT INTO tenants AS t (tenant_id, tokens, refilled_at) VALUES ($1, $2::float8 * $3 - $4
+        1    12253     0.11  WITH new AS ( SELECT COALESCE($8::timestamptz, now()) AS run_at, $6::smallint AS priority,
+        1     2913     0.22  SELECT o.id, o.job_id::text, j.priority, j.trace_parent FROM outbox o JOIN jobs j ON j.id 
+
+Write-ahead log:
+945 MB written, 990994 commits, 88796 waits for the disk

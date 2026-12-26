@@ -1,6 +1,6 @@
 # Plan: Milestone 5, finish locally
 
-**Status:** changed 2026-12-25. Jason decided that this project spends no money, so there is no cloud demo. It stays a local project that anyone can read and run from GitHub. Nothing below is built yet.
+**Status:** changed 2026-12-25. Jason decided that this project spends no money, so there is no cloud demo. It stays a local project that anyone can read and run from GitHub. **Built 2026-12-25.** Every task is done except recording the video, which is Jason's. [Results](docs/results/2026-12-25-m5-login-and-tls.md).
 
 **Goal:** callers must prove who they are, traffic is encrypted, and a visitor on GitHub can see in a few minutes what the project does.
 
@@ -15,7 +15,7 @@
 | Topic | Proposal | Why, and the downside accepted |
 |---|---|---|
 | Login | An API key for each caller, sent with every call. PostgreSQL stores only a hash of it | Simple, and needs no other service. Keys do not expire by themselves, so they can be revoked. |
-| What a key allows | One tenant. Using another tenant's name is refused | Makes the tenant a real boundary; today it is only a label. |
+| What a key allows | One tenant. Using another tenant's name is refused | Makes the tenant a real boundary; before, it was only a label. |
 | Speed | The API remembers a key for 30 seconds | Avoids a database query on every call. A revoked key can therefore work for up to 30 seconds more. |
 | TLS | Client to API, and every service to PostgreSQL and Kafka. Kafka also checks each service's certificate | Covers all job traffic. Metrics and health checks stay unencrypted, and network rules limit who can reach them. |
 | Certificates | cert-manager v1.22.0 on Kubernetes; a setup container for Docker Compose | `make up` stays one command and runs what is deployed. It adds one more thing that can break. |
