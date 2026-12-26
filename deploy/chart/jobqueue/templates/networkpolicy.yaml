@@ -1,0 +1,49 @@
+{{- if .Values.networkPolicy.enabled }}
+# Only incoming connections are limited. An empty `from` would allow everyone, so
+# an empty list leaves its rule out, and no rules at all refuses every connection.
+{{- $components := list "api" "publisher" "scheduler" "worker" }}
+{{- if .Values.web.enabled }}
+{{- $components = append $components "web" }}
+{{- end }}
+{{- range $name := $components }}
+{{- $ctx := dict "root" $ "name" $name }}
+{{- $net := $.Values.networkPolicy }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "jobqueue.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "jobqueue.selector" $ctx | nindent 6 }}
+  policyTypes: [Ingress]
+  {{- if eq $name "web" }}
+  {{- if $net.webFrom }}
+  ingress:
+    - from: {{- toYaml $net.webFrom | nindent 8 }}
+      ports: [{port: http}]
+  {{- else }}
+  ingress: []
+  {{- end }}
+  {{- else if or $net.metricsFrom (and (eq $name "api") $net.apiFrom) }}
+  ingress:
+    {{- if and (eq $name "api") $net.apiFrom }}
+    - from: {{- toYaml $net.apiFrom | nindent 8 }}
+      ports:
+        - {port: grpc}
+        {{- if $.Values.api.insecurePort }}
+        - {port: insecure}
+        {{- end }}
+    {{- end }}
+    {{- with $net.metricsFrom }}
+    - from: {{- toYaml . | nindent 8 }}
+      ports: [{port: metrics}]
+    {{- end }}
+  {{- else }}
+  ingress: []
+  {{- end }}
+{{- end }}
+{{- end }}

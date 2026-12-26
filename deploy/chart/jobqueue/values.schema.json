@@ -2,32 +2,48 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["database", "kafka", "tenants", "image", "otel", "probes", "metrics", "api", "publisher", "scheduler", "worker", "migrate"],
+  "required": [
+    "database",
+    "kafka",
+    "tenants",
+    "image",
+    "otel",
+    "metrics",
+    "api",
+    "publisher",
+    "scheduler",
+    "worker",
+    "migrate",
+    "web",
+    "networkPolicy"
+  ],
   "properties": {
     "global": {"type": "object"},
     "database": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["host", "port", "user", "name", "sslmode", "existingSecret", "passwordKey"],
+      "required": ["host", "port", "user", "name", "sslmode", "existingSecret", "passwordKey", "caSecret"],
       "properties": {
         "host": {"$ref": "#/definitions/text"},
         "port": {"type": "integer", "minimum": 1, "maximum": 65535},
         "user": {"$ref": "#/definitions/text"},
         "name": {"$ref": "#/definitions/text"},
-        "sslmode": {"enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]},
+        "sslmode": {"enum": ["verify-full", "disable"]},
         "existingSecret": {"$ref": "#/definitions/text"},
-        "passwordKey": {"$ref": "#/definitions/text"}
+        "passwordKey": {"$ref": "#/definitions/text"},
+        "caSecret": {"type": "string"}
       }
     },
     "kafka": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["brokers", "topic", "group", "replication"],
+      "required": ["brokers", "topic", "group", "replication", "tlsSecret"],
       "properties": {
         "brokers": {"$ref": "#/definitions/text"},
         "topic": {"$ref": "#/definitions/text"},
         "group": {"$ref": "#/definitions/text"},
-        "replication": {"type": "integer", "minimum": 1}
+        "replication": {"type": "integer", "minimum": 1},
+        "tlsSecret": {"$ref": "#/definitions/text"}
       }
     },
     "tenants": {
@@ -51,12 +67,6 @@
       }
     },
     "otel": {"type": "object", "additionalProperties": false, "properties": {"endpoint": {"type": "string"}}},
-    "probes": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["grpc", "http"],
-      "properties": {"grpc": {"type": "boolean"}, "http": {"type": "boolean"}}
-    },
     "metrics": {
       "type": "object",
       "additionalProperties": false,
@@ -79,8 +89,12 @@
     },
     "api": {
       "allOf": [{"$ref": "#/definitions/service"}],
-      "required": ["replicas", "port", "preStopSeconds"],
-      "properties": {"terminationGracePeriodSeconds": {"minimum": 21}}
+      "required": ["replicas", "port", "preStopSeconds", "tlsSecret", "insecurePort"],
+      "properties": {
+        "terminationGracePeriodSeconds": {"minimum": 21},
+        "tlsSecret": {"$ref": "#/definitions/text"},
+        "insecurePort": {"type": "integer", "minimum": 0, "maximum": 65535}
+      }
     },
     "publisher": {
       "allOf": [{"$ref": "#/definitions/service"}],
@@ -93,10 +107,42 @@
       "required": ["replicas", "autoscaling", "concurrency"],
       "properties": {"terminationGracePeriodSeconds": {"minimum": 65}}
     },
-    "migrate": {"type": "object", "required": ["resources"], "properties": {"resources": {"$ref": "#/definitions/resources"}, "env": {"$ref": "#/definitions/strings"}}}
+    "migrate": {
+      "type": "object",
+      "required": ["resources"],
+      "properties": {"resources": {"$ref": "#/definitions/resources"}, "env": {"$ref": "#/definitions/strings"}}
+    },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "port", "terminationGracePeriodSeconds", "resources"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+        "terminationGracePeriodSeconds": {"type": "integer", "minimum": 11},
+        "env": {"$ref": "#/definitions/strings"},
+        "resources": {"$ref": "#/definitions/resources"}
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "apiFrom", "metricsFrom", "webFrom"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "apiFrom": {"type": "array", "items": {"type": "object"}},
+        "metricsFrom": {"type": "array", "items": {"type": "object"}},
+        "webFrom": {"type": "array", "items": {"type": "object"}}
+      }
+    }
   },
   "definitions": {
-    "switch": {"type": "object", "additionalProperties": false, "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}}},
+    "switch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {"enabled": {"type": "boolean"}}
+    },
     "text": {"type": "string", "minLength": 1},
     "strings": {"type": "object", "additionalProperties": {"type": "string"}},
     "resources": {
@@ -133,7 +179,8 @@
               "properties": {
                 "user": {"$ref": "#/definitions/text"},
                 "existingSecret": {"$ref": "#/definitions/text"},
-                "passwordKey": {"$ref": "#/definitions/text"}
+                "passwordKey": {"$ref": "#/definitions/text"},
+                "sslmode": {"enum": ["", "disable", "allow", "prefer", "require", "verify-ca", "verify-full"]}
               }
             }
           }
