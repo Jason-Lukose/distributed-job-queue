@@ -42,7 +42,7 @@ echo "PostgreSQL"
 pg() { # <connection settings>
   # shellcheck disable=SC2016 # expanded inside the container
   compose run --rm --no-deps -T -v "$all_certs" --entrypoint sh postgres -c \
-    'PGPASSWORD="$POSTGRES_PASSWORD" exec psql "host=postgres user=jobqueue dbname=jobqueue connect_timeout=5 $1" \
+    'PGPASSWORD="$POSTGRES_PASSWORD" exec psql "host=postgres user=jobqueue dbname=jobqueue connect_timeout=30 $1" \
        -Atc "SELECT version FROM pg_stat_ssl WHERE pid = pg_backend_pid()"' sh "$1"
 }
 trusted="sslmode=verify-full sslrootcert=/all/client/ca.crt"
@@ -58,7 +58,9 @@ echo "Kafka"
 # Four clients at once in one container, because each is slow to start. Each
 # leaves its output and exit status behind.
 # shellcheck disable=SC2016 # expanded inside the container
-compose run --rm --no-deps -T --user 0 -v "$all_certs" -v "$tmp:/out" --entrypoint bash kafka -c '
+# The clients need little memory; without this each takes as much as the broker.
+compose run --rm --no-deps -T --user 0 -e KAFKA_HEAP_OPTS='-Xms16m -Xmx96m' \
+  -v "$all_certs" -v "$tmp:/out" --entrypoint bash kafka -c '
   trust() { printf "security.protocol=SSL\nssl.truststore.type=PEM\nssl.truststore.location=%s\n" "$1"; }
   cert() { printf "ssl.keystore.type=PEM\nssl.keystore.location=/all/client/tls-combined.pem\n"; }
   { trust /all/client/ca.crt; cert; } >/tmp/good
@@ -66,7 +68,12 @@ compose run --rm --no-deps -T --user 0 -v "$all_certs" -v "$tmp:/out" --entrypoi
   trust /all/client/ca.crt >/tmp/nocert
   { trust /all/other/client/ca.crt; cert; } >/tmp/wrongca
   for client in good plain nocert wrongca; do
-    printf "request.timeout.ms=4000\ndefault.api.timeout.ms=6000\n" >>"/tmp/$client"
+    # A busy machine must not fail the check, so the limits are long. A refused
+    # certificate is reported at once; only without TLS is there nothing to do
+    # but wait.
+    limit=30000
+    [[ "$client" != plain ]] || limit=8000
+    printf "request.timeout.ms=%s\ndefault.api.timeout.ms=%s\n" "$limit" "$limit" >>"/tmp/$client"
     { /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "/tmp/$client" --list >"/out/$client" 2>&1
       echo $? >"/out/$client.code"; } &
   done
@@ -99,7 +106,7 @@ list_jobs() {
   local how=(--http2 --cacert "$3")
   [[ "$2" == https ]] || how=(--http2-prior-knowledge)
   { [[ -z "$1" ]] || printf 'header = "authorization: Bearer %s"\n' "$1"; } |
-    curl -sS -K - --noproxy '*' --max-time 10 "${how[@]}" -H 'content-type: application/grpc' -H 'te: trailers' \
+    curl -sS -K - --noproxy '*' --max-time 30 "${how[@]}" -H 'content-type: application/grpc' -H 'te: trailers' \
       --data-binary "@$tmp/empty" -D "$tmp/headers" -o /dev/null \
       "$2://$api/jobqueue.v1.JobQueueService/ListJobs" || return
   tr -d '\r' <"$tmp/headers" | awk -F ': ' '$1 == "grpc-status" { print $2 }'
@@ -118,7 +125,7 @@ echo "Status page"
 compose run --rm --no-deps -T check load -n 9 -tenant tls-check >"$tmp/load" 2>&1 || { cat "$tmp/load"; die "jobs did not run"; }
 web="$(compose port web 8081)"
 [[ "$web" == 127.0.0.1:* ]] || die "the page is published on $web, not only on this machine"
-page() { curl -sS --noproxy '*' --max-time 10 "$@"; }
+page() { curl -sS --noproxy '*' --max-time 30 "$@"; }
 got="$(page -o /dev/null -w '%{http_code} %{redirect_url}' "http://$web/")"
 [[ "$got" == "303 http://$web/login" ]] || die "a visitor without a key got: $got"
 ok "a visitor without a key is sent to sign in"
