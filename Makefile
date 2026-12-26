@@ -114,6 +114,10 @@ demo: ## Submit some jobs and one dead job for tenant demo, to look at
 	$(TOOL) check load -n 60 -tenant demo
 	$(TOOL) check dead -n 1 -tenant demo
 
+.PHONY: tls-check
+tls-check: images ## Prove that the running system refuses unencrypted and unknown callers
+	scripts/tls-check.sh
+
 .PHONY: down
 down: ## Stop the system and delete its local data
 	docker compose --profile tools down --volumes
