@@ -2,6 +2,12 @@
 
 Applications often need slow or unreliable work, such as sending webhooks or processing files, to finish even when a server crashes. This service accepts those jobs over gRPC, runs them on workers, and keeps accepted jobs safe when a worker, the scheduler, or Kafka fails.
 
+![A recording of one of four workers being killed. Its 8 jobs wait for their leases to end, other workers run them again, and all 400 accepted jobs finish.](docs/images/worker-killed.svg)
+
+*A real run, shown four times faster and drawn from what PostgreSQL held at each moment. `scripts/record-demo.sh` makes it again.*
+
+Read the [one-page case study](docs/CASE_STUDY.md) for the hardest decisions, what they cost, and one bottleneck found and fixed.
+
 **Status:** Milestone 5 of 5 is in progress. Callers need an API key, connections that carry jobs use TLS, and a status page lists jobs. The system runs on Docker Compose or on a local Kubernetes cluster, with autoscaling, a dashboard, alerts, and traces. Its speed and its behaviour in failures have been measured, before login and TLS were added; see [PLAN.md](PLAN.md).
 
 ## Measured results
@@ -39,6 +45,8 @@ make demo
 ```
 
 `make demo` submits 60 jobs and one job that is built to fail for good, which you can replay from the page. `make key TENANT=name` makes a key for another tenant, `make keys` lists keys, and `make revoke ID=...` ends one within 30 seconds. A key is shown once.
+
+![The page of a dead job that was replayed once: two attempts, with fencing tokens 1 and 2, the worker of each, and a button to replay it again.](docs/images/status-page.jpg)
 
 To stop everything and delete the local data, keys and certificates:
 
