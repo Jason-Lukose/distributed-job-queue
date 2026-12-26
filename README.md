@@ -2,7 +2,7 @@
 
 Applications often need slow or unreliable work, such as sending webhooks or processing files, to finish even when a server crashes. This service accepts those jobs over gRPC, runs them on workers, and keeps accepted jobs safe when a worker, the scheduler, or Kafka fails.
 
-**Status:** Milestone 4 of 5. The system runs on Docker Compose or on a local Kubernetes cluster, with autoscaling, a dashboard, alerts, and traces. Its speed and its behaviour in failures have been measured. Login and TLS are planned next; see [PLAN.md](PLAN.md).
+**Status:** Milestone 5 of 5 is in progress. Callers need an API key, connections that carry jobs use TLS, and a status page lists jobs. The system runs on Docker Compose or on a local Kubernetes cluster, with autoscaling, a dashboard, alerts, and traces. Its speed and its behaviour in failures have been measured, before login and TLS were added; see [PLAN.md](PLAN.md).
 
 ## Measured results
 
@@ -16,7 +16,7 @@ On one laptop, with disk flushes slowed to about 4 ms to stand in for a real dis
 
 ## Quick start
 
-You need Docker and `make`.
+You need `make` and Docker (Engine 26 or later).
 
 ```bash
 make up
@@ -26,13 +26,29 @@ make up
 make smoke
 ```
 
-This starts one API, one publisher, two schedulers, and four workers. `make smoke` runs one job of each type and prints `PASS`. To stop everything and delete the local data:
+This starts one API, the status page, one publisher, two schedulers, and four workers, after making certificates for them. `make smoke` runs one job of each type and prints `PASS`.
+
+To see jobs on the status page, make a key for the tenant `demo`, submit some jobs for it, and sign in at http://localhost:8081 with the key:
+
+```bash
+make key
+```
+
+```bash
+make demo
+```
+
+`make demo` submits 60 jobs and one job that is built to fail for good, which you can replay from the page. `make key TENANT=name` makes a key for another tenant, `make keys` lists keys, and `make revoke ID=...` ends one within 30 seconds. A key is shown once.
+
+To stop everything and delete the local data, keys and certificates:
 
 ```bash
 make down
 ```
 
 To see failures handled, `make failure-check` kills workers, Kafka, PostgreSQL, the lead scheduler, and the publisher. It also freezes a worker, sends every Kafka message twice, and erases Kafka's data. Each happens in its own copy of the system while it is busy, and every accepted job must then finish. It does this three times and takes about eight minutes.
+
+`make tls-check` shows that the running system refuses unencrypted connections, unknown certificates, and calls without a valid key, and that its logs hold no password or key. It takes about half a minute.
 
 `make bench RATE=1000 FOR=60s` measures speed at a fixed rate and shows where the time goes.
 
@@ -71,6 +87,7 @@ The Helm chart is in [deploy/chart/jobqueue](deploy/chart/jobqueue). It does not
 ```mermaid
 flowchart LR
     C[Client] -->|SubmitJob| A[gRPC API]
+    U[Status page] -->|list, show, replay| A
     A -->|job + outbox row, one commit| P[(PostgreSQL)]
     P -->|outbox rows| B[Publisher]
     B -->|job ID| K[Kafka]
@@ -84,6 +101,8 @@ flowchart LR
 - **A claim is a lease.** A worker must keep renewing it. If the worker dies, the lease expires and the job runs again.
 - **A fencing token rises on every claim.** A worker that paused and lost its lease cannot record a result over its successor's.
 - **Delivery is at least once.** A job may run more than once, so handlers must be safe to repeat.
+- **A caller proves who it is with an API key,** which works for one tenant only. PostgreSQL stores a hash of it.
+- **TLS protects every connection that carries jobs:** to the API, PostgreSQL, and Kafka. Kafka also checks each service's certificate. Health checks and metrics are not encrypted.
 - **Three priorities share the workers** 6 to 3 to 1, so urgent jobs start sooner and low ones still run.
 - **Each tenant has limits:** by default 48 running jobs and 100 submissions a second. Jobs over the first wait in PostgreSQL without delaying other tenants. Calls over the second fail with `RESOURCE_EXHAUSTED`.
 - **Workers scale on waiting plus running jobs.** Kafka's own count of waiting messages falls to zero while workers are still busy.
@@ -93,7 +112,11 @@ The reasoning and the trade-offs are in [docs/adr](docs/adr).
 
 ## API
 
-`SubmitJob`, `GetJob`, `ListJobs`, `CancelJob`, and `RetryJob`, defined in [jobqueue.proto](proto/jobqueue/v1/jobqueue.proto). The API listens on `localhost:50051`.
+`SubmitJob`, `GetJob`, `ListJobs`, `CancelJob`, and `RetryJob`, defined in [jobqueue.proto](proto/jobqueue/v1/jobqueue.proto). On Docker Compose the API listens on `localhost:50052`, with TLS. Every call sends the metadata `authorization: Bearer <key>`, and acts for that key's tenant. The certificate comes from a CA that `make up` creates; a client on your machine needs its certificate:
+
+```bash
+docker compose cp certs:/certs/client/ca.crt ca.crt
+```
 
 | Job type | Payload |
 |---|---|
@@ -107,7 +130,9 @@ You also need Go 1.27. `make setup` installs the other tools into `./bin`, and `
 
 ## Known limitations
 
-- **No authentication or TLS.** The tenant is a label, not a security boundary, so the API is published only on localhost.
+- **Made for one machine.** On Docker Compose the API and the status page are published on localhost only, and the page itself uses plain HTTP.
+- **Keys do not expire,** they are revoked, and a revoked key can work for up to 30 seconds more.
+- **Compose certificates are not renewed.** They last ten years, and `make down` deletes them.
 - **One Kafka broker and one PostgreSQL server.** Stopping either delays jobs until it returns. Losing PostgreSQL's disk loses jobs.
 - **A job can wait behind a busy worker** while another is idle, because each Kafka partition belongs to one worker ([why](docs/adr/0008-kafka-consumer-groups.md)).
 - **A high-priority job can still wait** for a free slot. Running jobs are never interrupted.
