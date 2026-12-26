@@ -39,8 +39,13 @@ func Main(name string, run func(context.Context, *slog.Logger) error) {
 }
 
 // OpenDB connects using the standard PGHOST, PGUSER, PGPASSWORD, and related
-// variables. It does not wait for the server to be reachable.
+// variables. It does not wait for the server to be reachable. The server must
+// prove its identity: the weaker modes, one of which is the default, would send
+// jobs to anyone who claims to be PostgreSQL.
 func OpenDB(ctx context.Context, maxConns int32) (*pgxpool.Pool, error) {
+	if mode := os.Getenv("PGSSLMODE"); mode != "verify-full" && mode != "disable" {
+		return nil, errors.New("PGSSLMODE must be verify-full, or disable for a database on this machine")
+	}
 	cfg, err := pgxpool.ParseConfig("")
 	if err != nil {
 		// The parse error can quote connection settings, so it is not shown.

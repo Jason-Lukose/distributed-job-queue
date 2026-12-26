@@ -22,4 +22,4 @@ Option 1. It needs no other service, and one key can be ended without touching t
 - A revoked key can work for up to 30 seconds more.
 - Keys do not expire by themselves.
 - A key can do everything for its tenant: there is no read-only kind.
-- A wrong key costs one small query, because wrong keys are not remembered.
+- A wrong key costs one small query, because wrong keys are not remembered. At most four are looked up at once, so that a flood of them cannot take the connections that real callers need. During one, a new key waits its turn.

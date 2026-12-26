@@ -24,6 +24,10 @@ const (
 	// maxRemembered bounds the memory used. Only valid keys are remembered, so
 	// a caller cannot fill it by guessing.
 	maxRemembered = 10_000
+	// maxLookups is how many keys are looked up at once. Wrong keys always need
+	// a lookup, so without this a flood of them would take the connections that
+	// real callers need.
+	maxLookups = 4
 )
 
 type tenantKey struct{}
@@ -40,8 +44,9 @@ type tenantRequest interface{ GetTenantId() string }
 
 // login turns the caller's API key into a tenant.
 type login struct {
-	store *store.Store
-	now   func() time.Time
+	store   *store.Store
+	now     func() time.Time
+	lookups chan struct{} // holds one item for each lookup in progress
 
 	mu    sync.Mutex
 	known map[[sha256.Size]byte]remembered // by the hash of the key
@@ -53,7 +58,7 @@ type remembered struct {
 }
 
 func newLogin(s *store.Store) *login {
-	return &login{store: s, now: time.Now, known: map[[sha256.Size]byte]remembered{}}
+	return &login{store: s, now: time.Now, lookups: make(chan struct{}, maxLookups), known: map[[sha256.Size]byte]remembered{}}
 }
 
 // intercept refuses calls without a valid key, and calls for another tenant.
@@ -94,7 +99,7 @@ func (l *login) tenant(ctx context.Context) (string, error) {
 	if ok && now.Before(k.until) {
 		return k.tenant, nil
 	}
-	tenant, err := l.store.KeyTenant(ctx, hash)
+	tenant, err := l.lookUp(ctx, hash)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", refused
 	}
@@ -108,6 +113,16 @@ func (l *login) tenant(ctx context.Context) (string, error) {
 	}
 	l.known[hash] = remembered{tenant, now.Add(rememberKey)}
 	return tenant, nil
+}
+
+func (l *login) lookUp(ctx context.Context, hash [sha256.Size]byte) (string, error) {
+	select {
+	case l.lookups <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-l.lookups }()
+	return l.store.KeyTenant(ctx, hash)
 }
 
 // trust believes the tenant that the request names. See Service.OldServer.

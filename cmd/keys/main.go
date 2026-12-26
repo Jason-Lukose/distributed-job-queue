@@ -73,7 +73,9 @@ func run(args []string) error {
 		return err
 	case args[0] == "revoke" && len(rest) > 0:
 		for _, id := range rest {
-			if err := keys.RevokeKey(ctx, id); err != nil {
+			if err := keys.RevokeKey(ctx, id); errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("%s: there is no such key", id)
+			} else if err != nil {
 				return fmt.Errorf("%s: %w", id, err)
 			}
 		}

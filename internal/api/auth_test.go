@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -100,7 +101,25 @@ func TestAKeyWorksForItsOwnTenantOnly(t *testing.T) {
 			wantCode(t, m.MethodName+" with another tenant's job", try(""), codes.NotFound)
 		}
 	}
-	// Without a tenant, the key's own is used.
+	if n := len(pb.JobQueueService_ServiceDesc.Streams); n != 0 {
+		t.Errorf("%d streaming methods; login covers only the others", n)
+	}
+	// Replaying is for dead jobs only, so it needs one to be refused properly.
+	if _, err := c.pool.Exec(t.Context(), `UPDATE jobs SET status = 'dead', finished_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	target := theirs.Job.Id
+	_, err = c.raw.RetryJob(acme, &pb.RetryJobRequest{JobId: target})
+	wantCode(t, "replay another tenant's dead job", err, codes.NotFound)
+	// The status page names no tenant.
+	globex := bearer("Bearer " + c.keys["globex"])
+	_, err = c.raw.GetJob(globex, &pb.GetJobRequest{JobId: target})
+	wantCode(t, "get own job", err, codes.OK)
+	_, err = c.raw.RetryJob(globex, &pb.RetryJobRequest{JobId: target})
+	wantCode(t, "replay own job", err, codes.OK)
+	_, err = c.raw.CancelJob(globex, &pb.CancelJobRequest{JobId: target})
+	wantCode(t, "cancel own job", err, codes.OK)
+
 	mine, err := c.raw.SubmitJob(acme, &pb.SubmitJobRequest{Type: "checksum"})
 	if err != nil || mine.Job.TenantId != "acme" {
 		t.Errorf("submit = %v, err=%v, want a job of acme", mine, err)
@@ -142,6 +161,28 @@ func TestRevokedKeysAreForgottenInTime(t *testing.T) {
 	now = now.Add(2 * time.Second)
 	_, err = l.tenant(ctx)
 	wantCode(t, "after 30 seconds", err, codes.Unauthenticated)
+}
+
+// Wrong keys must not take the connections that real callers need.
+func TestLookupsAreLimited(t *testing.T) {
+	t.Parallel()
+	c := setup(t)
+	l := newLogin(c.store)
+	for range maxLookups {
+		l.lookups <- struct{}{}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer jq_wrong"))
+	if _, err := l.tenant(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("one more lookup ran: %v", err)
+	}
+	<-l.lookups
+	_, err := l.tenant(metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", "Bearer jq_wrong")))
+	wantCode(t, "with a free place", err, codes.Unauthenticated)
+	if len(l.lookups) != maxLookups-1 {
+		t.Error("a lookup did not give its place back")
+	}
 }
 
 // No key may be in the logs, even when calls fail, nor in the database.

@@ -209,6 +209,10 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("sign out: %v", res.header)
 	}
 
+	// A key in the address would end up in histories and logs.
+	res = do(t, h, "/login?key="+goodKey, "", url.Values{})
+	want(t, res, http.StatusUnauthorized, "was not accepted")
+
 	f.expired = true
 	for _, target := range []string{"/", "/jobs/job-1", "/jobs/job-1/replay"} {
 		var form url.Values
@@ -221,7 +225,7 @@ func TestSignIn(t *testing.T) {
 			t.Errorf("%s: cookie not cleared: %v", target, cs)
 		}
 	}
-	if strings.Contains(logs.String(), goodKey) {
+	if strings.Contains(logs.String(), goodKey) || strings.Contains(logs.String(), session(goodKey).Value) {
 		t.Error("key in the log")
 	}
 }
@@ -261,6 +265,9 @@ func TestPages(t *testing.T) {
 		t.Error("replay offered for a job that is not dead")
 	}
 
+	for _, target := range []string{"/?page_token=%ff", "/jobs/%ff"} {
+		want(t, do(t, h, target, goodKey, nil), http.StatusBadRequest, "not valid")
+	}
 	res = do(t, h, "/nowhere", goodKey, nil)
 	want(t, res, http.StatusNotFound, "no page", `href="/"`)
 	res = do(t, h, "/style.css", "", nil)
@@ -272,6 +279,9 @@ func TestPages(t *testing.T) {
 func TestReplay(t *testing.T) {
 	f, h, _ := setup(t)
 
+	if do(t, h, "/jobs/job-1/replay", goodKey, nil); len(f.retried) != 0 {
+		t.Error("a link was enough to replay a job")
+	}
 	res := do(t, h, "/jobs/job-1/replay", goodKey, url.Values{},
 		"Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example")
 	want(t, res, http.StatusForbidden, "another site")
@@ -308,9 +318,12 @@ func TestErrors(t *testing.T) {
 		codes.DeadlineExceeded:  http.StatusServiceUnavailable,
 		codes.Internal:          http.StatusInternalServerError,
 	} {
-		f.err = status.Error(code, "detail")
+		f.err = status.Error(code, "db-7 is down")
 		res := do(t, h, "/jobs/job-1", goodKey, nil)
 		want(t, res, httpStatus, `href="/"`, "Sign out")
+		if httpStatus >= 500 && strings.Contains(res.body, "db-7") {
+			t.Errorf("%s: the page shows internal details", code)
+		}
 	}
 	f.err = status.Error(codes.Unavailable, "down")
 	res := do(t, h, "/login", "", url.Values{"key": {goodKey}})
@@ -318,7 +331,7 @@ func TestErrors(t *testing.T) {
 	if len(res.cookies) != 0 {
 		t.Error("cookie set although the key was not checked")
 	}
-	if !strings.Contains(logs.String(), "api call failed") || strings.Contains(logs.String(), goodKey) {
+	if !strings.Contains(logs.String(), "api call failed") || strings.Contains(logs.String(), goodKey) || strings.Contains(logs.String(), session(goodKey).Value) {
 		t.Errorf("log = %s", logs.String())
 	}
 }

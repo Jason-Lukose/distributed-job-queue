@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -134,6 +135,11 @@ func (s *server) signedIn(next func(http.ResponseWriter, *http.Request, string))
 		key, ok := keyFrom(r)
 		if !ok {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		// gRPC cannot carry anything else.
+		if !utf8.ValidString(r.URL.Path) || !utf8.ValidString(r.URL.Query().Get("page_token")) {
+			s.fail(w, r, http.StatusBadRequest, "The address is not valid.", "")
 			return
 		}
 		next(w, r, key)

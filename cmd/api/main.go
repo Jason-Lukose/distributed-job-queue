@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"sync"
@@ -46,6 +47,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	servers := map[string]*grpc.Server{addr: service.Server(secure)}
+	if oldAddr == addr {
+		return errors.New("INSECURE_LISTEN_ADDR must differ from LISTEN_ADDR")
+	}
 	if oldAddr != "" {
 		log.Warn("also serving without TLS or login; turn this off after the upgrade", "address", oldAddr)
 		servers[oldAddr] = service.OldServer()

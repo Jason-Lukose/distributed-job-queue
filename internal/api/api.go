@@ -47,6 +47,7 @@ const (
 	requestTimeout  = 10 * time.Second
 	// Room for the largest payload, so an oversized one gets a clear error.
 	maxMessageBytes = 1 << 20
+	maxHeaderBytes  = 16 << 10
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
@@ -88,6 +89,7 @@ func (s *Service) OldServer() *grpc.Server { return s.server(trust) }
 func (s *Service) server(who grpc.UnaryServerInterceptor, extra ...grpc.ServerOption) *grpc.Server {
 	g := grpc.NewServer(append(extra,
 		grpc.MaxRecvMsgSize(maxMessageBytes),
+		grpc.MaxHeaderListSize(maxHeaderBytes),
 		// Clients look up addresses only when they connect, so without this
 		// they would never find a replica added later.
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: 5 * time.Minute, MaxConnectionAgeGrace: time.Minute}),
