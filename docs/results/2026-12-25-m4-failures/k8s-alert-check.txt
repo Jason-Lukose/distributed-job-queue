@@ -1,0 +1,8 @@
+scripts/k8s-check.sh alert
+1 jobs: 0 in the wrong state, 0 used more than one attempt, 0 handed back by a stopping worker
+PASS
+JobsDying reached Alertmanager after 22 s
+JobsWaitingTooLong reached Alertmanager after 81 s
+1 jobs: 0 in the wrong state, 0 used more than one attempt, 0 handed back by a stopping worker
+PASS
+PASS: both alerts arrived, and the job ran once workers were back

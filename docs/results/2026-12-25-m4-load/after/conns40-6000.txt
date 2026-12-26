@@ -1,0 +1,72 @@
+date:      2026-12-25 22:31 UTC
+commit:    ba0d038
+hardware:  Apple M5 Pro; Docker 29.6.1 with 15 CPUs and 8320815104 bytes of memory
+command:   DISK_MS=3 WATCH=1 K6=0 ANALYZE=1 API_CONNS=40 scripts/bench.sh 6000 30s
+workers:   4 with 8 slots each
+
+row counts refreshed after the warm-up: true
+planned:        6000 a second for 30s
+accepted:       180000 of 180000 (5455.6 a second)
+not accepted:   0; 0 more needed a second try
+latency ms:     p50 1326.3, p95 2715.6, p99 2920.1, max 2994.4
+  without the generator's own delay: p50 1325.9, p99 2919.6
+generator late: p99 1.6 ms, max 8.7 ms
+time to start:  p50 34.834 s, p99 104.439 s after acceptance
+backlog clear:  98.1 s after the last submission
+lost:           0 missing, 0 unfinished, 0 dead
+stored without a reply reaching the client: 0
+
+   from   accepted/s   finished/s   backlog at end   p99 ms
+     0s         5521         1719            38018    878.4
+    10s         5492         1724            75700   1849.0
+    20s         5470         1700           113395   2976.1
+    30s         1517         1511           113461      0.0
+    40s            0         1464            98816      0.0
+    50s            0         1462            84201      0.0
+    60s            0         1396            70244      0.0
+    70s            0         1371            56533      0.0
+    80s            0         1353            42999      0.0
+    90s            0         1102            31974      0.0
+   100s            0         1154            20435      0.0
+   110s            0         1116             9276      0.0
+   120s            0          895              328      0.0
+   130s            0           33                0      0.0
+PASS
+
+CPU, average of the busiest half of the samples (100% is one core):
+    170%  postgres-1
+     47%  api-1
+     24%  kafka-1
+     21%  check
+     10%  worker-4
+     10%  worker-3
+     10%  worker-2
+     10%  worker-1
+      2%  publisher-1
+      0%  testserver-1
+      0%  scheduler-2
+      0%  scheduler-1
+
+What busy PostgreSQL connections were doing (share of samples):
+    85%  LWLock:WALWrite
+     4%  IO:WalSync
+     4%  Lock:advisory
+     4%  running
+     2%  Client:ClientRead
+     0%  LWLock:BufferContent
+     0%  LWLock:WALInsert
+     0%  IPC:ProcarrayGroupUpdate
+
+Statements that took the most time:
+  total s    calls  mean ms  statement
+      131    51914     2.52  SELECT pg_advisory_xact_lock($1, tenant) FROM ( SELECT DISTINCT hashtext(tenant_id) AS ten
+       28   182000     0.15  WITH job AS ( UPDATE jobs SET lease_owner = $5, lease_expires_at = $6, updated_at = clock_
+       20   101575     0.20  WITH new AS ( SELECT COALESCE($8::timestamptz, now()) AS run_at, $6::smallint AS priority,
+       17    80425     0.21  WITH new AS ( SELECT COALESCE($8::timestamptz, now()) AS run_at, $6::smallint AS priority,
+       16    51914     0.31  WITH due AS ( SELECT id, tenant_id, COALESCE(hold_rank, (run_at + CASE priority WHEN $6 TH
+        8   182000     0.04  INSERT INTO tenants AS t (tenant_id, tokens, refilled_at) VALUES ($1, $2::float8 * $3 - $4
+        6   182000     0.03  SELECT $2 FROM jobs WHERE id = $1 FOR UPDATE
+        1      362     2.82  WITH due AS ( SELECT id, COALESCE(hold_rank > $4, $5) AS held FROM jobs WHERE (CASE WHEN s
+
+Write-ahead log:
+667 MB written, 601929 commits, 34238 waits for the disk

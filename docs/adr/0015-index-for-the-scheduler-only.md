@@ -5,7 +5,7 @@
 ## Context
 The scheduler needs to find queued jobs that are due, so there was an index of all queued jobs. PostgreSQL may use any index that fits a query, and it chooses by estimated cost. If it last counted rows while the queue was empty, that index looked free. It then used it to submit or claim a single job, which read every queued job.
 
-The [load tests](../results/2026-12-25-m4-load.md) showed the effect. Once a backlog formed, each submission got slower, which made the backlog grow. At 6,000 submissions a second the system accepted fewer than 600.
+The [load tests](../results/2026-12-25-m4-load.md) showed the effect. Once a backlog formed, each submission got slower, which made the backlog grow. At 4,000 submissions a second the system accepted about 340.
 
 ## Options
 1. Refresh the row counts more often.

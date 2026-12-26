@@ -1,0 +1,22 @@
+== going back to ee0923b
+NOTICE:  index "jobs_to_dispatch" does not exist, skipping
+== upgrading to this version
+upgraded after 9 s; schema version 6 to 7
+== draining jobqueue-worker
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-jktzz, kube-system/kube-proxy-b9f9k
+pod/jobqueue-worker-6b57495b8c-pcp52 evicted
+pod/jobqueue-publisher-d499bc787-hgbjc evicted
+pod/jobqueue-scheduler-69d4db497f-5572c evicted
+pod/jobqueue-api-66565f6b6b-24bl5 evicted
+pod/jobqueue-api-7dd5885c48-pb6rm evicted
+drained after 15 s
+accepted:              3000
+succeeded:             3000
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             1000 succeeded, 0 never arrived, 0 repeated
+PASS
+PASS: upgraded from ee0923b and drained a node while jobs arrived

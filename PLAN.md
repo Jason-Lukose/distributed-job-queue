@@ -1,6 +1,6 @@
 # Plan: Milestone 4, proof
 
-**Status:** approved 2026-12-25 with both recommendations; in progress.
+**Status:** built 2026-12-25; waiting for approval to merge. Results: [speed](docs/results/2026-12-25-m4-load.md) and [failures](docs/results/2026-12-25-m4-failures.md).
 
 **Goal:** measured numbers for speed, and formal proof that failures lose no accepted job, with a written analysis of what limits the system.
 

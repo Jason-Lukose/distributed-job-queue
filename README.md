@@ -2,7 +2,17 @@
 
 Applications often need slow or unreliable work, such as sending webhooks or processing files, to finish even when a server crashes. This service accepts those jobs over gRPC, runs them on workers, and keeps accepted jobs safe when a worker, the scheduler, or Kafka fails.
 
-**Status:** Milestone 3 of 5, plus priorities and tenant limits. The system runs on Docker Compose or on a local Kubernetes cluster, with autoscaling, a dashboard, alerts, and traces. Load testing comes next; see [PLAN.md](PLAN.md).
+**Status:** Milestone 4 of 5. The system runs on Docker Compose or on a local Kubernetes cluster, with autoscaling, a dashboard, alerts, and traces. Its speed and its behaviour in failures have been measured. A short cloud demo comes next.
+
+## Measured results
+
+On one laptop, with disk flushes slowed to about 4 ms to stand in for a real disk:
+
+| Question | Result |
+|---|---|
+| Does it keep up with 1,000 submissions a second for 10 minutes? | Yes, in three runs of 600,000 jobs. p99 latency was [9.8 ms](docs/results/2026-12-25-m4-load.md) |
+| Where does it stop keeping up? | Workers finish about 1,200 to 1,600 small jobs a second. Submissions stay fast up to about 2,500 a second and [collapse at 4,000](docs/results/2026-12-25-m4-load.md#what-limits-it-now) |
+| Are accepted jobs lost when parts fail? | None, in [27 failure tests](docs/results/2026-12-25-m4-failures.md) |
 
 ## Quick start
 
@@ -22,7 +32,9 @@ This starts one API, one publisher, two schedulers, and four workers. `make smok
 make down
 ```
 
-To see failures handled, `make failure-check` kills two workers, Kafka, the lead scheduler, and the publisher, and also erases Kafka's data. Each happens in its own copy of the system while it is busy. It then checks that every accepted job finished. It does this three times and takes about eight minutes. Results are in [docs/results](docs/results).
+To see failures handled, `make failure-check` kills workers, Kafka, PostgreSQL, the lead scheduler, and the publisher. It also freezes a worker, sends every Kafka message twice, and erases Kafka's data. Each happens in its own copy of the system while it is busy, and every accepted job must then finish. It does this three times and takes about eight minutes.
+
+`make bench RATE=1000 FOR=60s` measures speed at a fixed rate and shows where the time goes.
 
 `make fairness-check` lets one tenant flood the queue while another submits a few jobs, then puts low-priority jobs behind many high ones. It takes about a minute.
 
@@ -50,7 +62,7 @@ make k8s-smoke
 |---|---|
 | `make k8s-scale-check` | A burst of jobs adds workers, running jobs keep them, and then the number falls back. No job loses an attempt. |
 | `make k8s-alert-check` | With the workers stopped, and after a job dies, the right alerts reach Alertmanager. |
-| `make k8s-upgrade-check` | Every pod is replaced and a node is drained while jobs arrive. No job is lost. |
+| `make k8s-upgrade-check` | The previous release is upgraded to this one, with its database migrations, and a node is drained, all while jobs arrive. No job is lost. |
 
 The Helm chart is in [deploy/chart/jobqueue](deploy/chart/jobqueue). It does not include PostgreSQL or Kafka; [deploy/local](deploy/local) has simple single copies for this cluster only.
 
@@ -103,7 +115,8 @@ You also need Go 1.27. `make setup` installs the other tools into `./bin`, and `
 - **Cancelling does not undo effects** a running job already had.
 - **At most 12 workers**, one for each partition of a Kafka topic.
 - **Removing a worker can restart a long job.** Kubernetes does not know which workers are busy. A job that cannot finish within 20 seconds is handed back and starts again on another worker.
-- **No performance figures yet.** Load testing is Milestone 4.
+- **Too many submissions make it slower, not just full.** Past about 2,700 a second, calls time out and throughput falls. The API does not yet refuse calls early ([why](docs/results/2026-12-25-m4-load.md#what-limits-it-now)).
+- **After a sudden Kafka outage, delayed jobs and retries can start late,** by up to about a minute ([why](docs/adr/0015-index-for-the-scheduler-only.md)).
 
 ## Cost
 
