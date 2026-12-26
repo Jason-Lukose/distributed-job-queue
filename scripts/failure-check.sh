@@ -20,6 +20,9 @@ export API_PORT="" # any free port, so runs do not collide
 export WORKER_LEASE=5s WORKER_HEARTBEAT=1s WORKER_CONCURRENCY=2
 # How fast F-1 recovers is only worth measuring with the real settings.
 [[ "$1" != workers ]] || export WORKER_LEASE=30s WORKER_HEARTBEAT=10s
+# F-4 needs late results, not late heartbeats. These jobs take a second, so with
+# this setting they end before their first heartbeat.
+[[ "$1" != pause ]] || export WORKER_LEASE=15s WORKER_HEARTBEAT=5s
 case "$1" in
   # Steady load: half of the workers can keep up with it.
   workers | kafka | postgres | pause | duplicates) WORKER_CONCURRENCY=10 ;;
@@ -62,7 +65,7 @@ case "$1" in
   workers) args=(-n 2100 -over 70s -wait 4m -expect-crash) ;;
   kafka) args=(-n 2700 -over 90s -wait 5m) ;;
   postgres) args=(-n 1200 -over 40s -wait 4m -outage) ;;
-  pause) args=(-n 1200 -over 40s -wait 4m -expect-crash) ;;
+  pause) args=(-n 2100 -over 70s -wait 4m -expect-crash) ;;
   duplicates) args=(-n 1200 -over 40s -wait 4m) ;;
   scheduler) args+=(-expect-crash) ;;
 esac
