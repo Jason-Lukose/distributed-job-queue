@@ -1,10 +1,16 @@
 name: jobqueue
 
+# Every connection that carries jobs uses TLS. The certs service makes the
+# certificates, one folder for each server and one for the programs that connect
+# to Kafka. A container is given only what it needs from them, mounted at /certs
+# (volume subpaths need Docker Engine 26 or later).
+
 x-db: &db
   PGHOST: postgres
   PGUSER: jobqueue
   PGDATABASE: jobqueue
-  PGSSLMODE: disable
+  PGSSLMODE: verify-full
+  PGSSLROOTCERT: /certs/ca.crt
   PGPASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
 
 # Every tenant's limits, unless it has its own in the tenants table.
@@ -14,50 +20,117 @@ x-limits: &limits
 
 x-kafka: &kafka
   KAFKA_BROKERS: kafka:9092
+  TLS_CERT_FILE: /certs/tls.crt
+  TLS_KEY_FILE: /certs/tls.key
+  TLS_CA_FILE: /certs/ca.crt
+
+# The certificate of the programs that connect to Kafka, with the CA.
+x-client-certs: &client-certs
+  type: volume
+  source: certs
+  target: /certs
+  read_only: true
+  volume: { subpath: client, nocopy: true }
+
+# The CA alone, for programs that only check who they are talking to.
+x-ca: &ca
+  type: volume
+  source: certs
+  target: /certs/ca.crt
+  read_only: true
+  volume: { subpath: client/ca.crt, nocopy: true }
 
 services:
+  # Makes the certificates, then exits. It does nothing if they exist.
+  certs:
+    image: jobqueue-certs:local
+    build: { context: ., target: certs }
+    command: [/certs]
+    volumes: ["certs:/certs"]
+
   postgres:
     image: postgres:18.7-alpine
     environment:
       POSTGRES_USER: jobqueue
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
-    volumes: [data:/var/lib/postgresql]
+    command:
+      - postgres
+      - -cssl=on
+      - -cssl_cert_file=/certs/tls.crt
+      - -cssl_key_file=/certs/tls.key
+      - -cssl_min_protocol_version=TLSv1.3
+      - -chba_file=/etc/postgresql/pg_hba.conf
+      - -cshared_preload_libraries=${PG_PRELOAD-} # set by benchmarks
+    configs:
+      - { source: pg_hba, target: /etc/postgresql/pg_hba.conf }
+    volumes:
+      - data:/var/lib/postgresql
+      - type: volume
+        source: certs
+        target: /certs
+        read_only: true
+        volume: { subpath: postgres, nocopy: true }
     healthcheck:
       # Checked over TCP: during first-time setup only the local socket answers.
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, jobqueue]
       interval: 1s
       timeout: 3s
       retries: 60
+    depends_on:
+      certs: { condition: service_completed_successfully }
 
   # One broker holding one copy of each message. That is enough locally because
   # PostgreSQL can recreate any message. The image ignores its built-in defaults
-  # once any setting is given, so all of them are listed.
+  # once any setting is given, so all of them are listed. Clients must use TLS
+  # and show a certificate. The controller's listener is not encrypted, so it
+  # listens inside this container only.
   kafka:
     image: apache/kafka:4.4.0
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      # A listener named SSL would make the image ask for password files.
+      KAFKA_LISTENERS: TLS://:9092,CONTROLLER://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: TLS://kafka:9092
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,TLS:SSL
+      KAFKA_INTER_BROKER_LISTENER_NAME: TLS
+      KAFKA_SSL_CLIENT_AUTH: required
+      KAFKA_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_SSL_KEYSTORE_LOCATION: /certs/tls-combined.pem
+      KAFKA_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_SSL_TRUSTSTORE_LOCATION: /certs/ca.crt
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      # Replaces the default, which turns on JMX: a port that nothing here uses.
+      KAFKA_JMX_OPTS: -Djobqueue.jmx=off
+    configs:
+      # For Kafka's own tools, run inside this container with --command-config.
+      - { source: kafka_client, target: /etc/kafka-client.properties }
+    volumes:
+      - type: volume
+        source: certs
+        target: /certs
+        read_only: true
+        volume: { subpath: kafka, nocopy: true }
     healthcheck:
       test: [CMD-SHELL, "nc -z localhost 9092"]
       interval: 1s
       timeout: 3s
       retries: 60
+    depends_on:
+      certs: { condition: service_completed_successfully }
 
   # Prepares the database schema and the Kafka topics, then exits.
   migrate:
     image: jobqueue-migrate:local
     build: { context: ., target: migrate }
     environment: { <<: [*db, *kafka] }
+    volumes: [*client-certs]
     depends_on:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }
@@ -67,17 +140,41 @@ services:
     build: { context: ., target: api }
     environment:
       <<: [*db, *limits]
-      LISTEN_ADDR: ":50051"
-    # Reachable from this machine only: there is no authentication yet.
-    ports: ["127.0.0.1:${API_PORT-50051}:50051"]
+      LISTEN_ADDR: ":50052"
+      TLS_CERT_FILE: /certs/tls.crt
+      TLS_KEY_FILE: /certs/tls.key
+    volumes:
+      - type: volume
+        source: certs
+        target: /certs
+        read_only: true
+        volume: { subpath: api, nocopy: true }
+    # TLS and an API key are required. Still reachable from this machine only.
+    ports: ["127.0.0.1:${API_PORT-50052}:50052"]
     restart: unless-stopped
     depends_on:
       migrate: { condition: service_completed_successfully }
+
+  # The status page. It is a client of the API: visitors sign in with a key.
+  web:
+    image: jobqueue-web:local
+    build: { context: ., target: web }
+    environment:
+      LISTEN_ADDR: ":8081"
+      API_ADDR: api:50052
+      TLS_CA_FILE: /certs/ca.crt
+    volumes: [*ca]
+    # Plain HTTP, so never published beyond this machine.
+    ports: ["127.0.0.1:${WEB_PORT-8081}:8081"]
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_started }
 
   publisher:
     image: jobqueue-publisher:local
     build: { context: ., target: publisher }
     environment: { <<: [*db, *kafka] }
+    volumes: [*client-certs]
     restart: unless-stopped
     stop_grace_period: 35s
     depends_on:
@@ -88,6 +185,7 @@ services:
     image: jobqueue-scheduler:local
     build: { context: ., target: scheduler }
     environment: { <<: [*db, *limits] }
+    volumes: [*ca]
     deploy: { replicas: 2 }
     restart: unless-stopped
     depends_on:
@@ -102,6 +200,7 @@ services:
       WORKER_LEASE: ${WORKER_LEASE:-30s}
       WORKER_HEARTBEAT: ${WORKER_HEARTBEAT:-10s}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-8}
+    volumes: [*client-certs]
     deploy: { replicas: 4 }
     restart: unless-stopped
     # Longer than the worker's own shutdown and stop grace periods together.
@@ -115,14 +214,41 @@ services:
     environment:
       LISTEN_ADDR: ":8080"
 
+  # Makes, lists, and revokes API keys. See `make key`.
+  keys:
+    image: jobqueue-keys:local
+    build: { context: ., target: keys }
+    profiles: [tools]
+    environment: *db
+    volumes: [*ca]
+
   check:
     image: jobqueue-check:local
     build: { context: ., target: check }
     profiles: [tools]
     environment:
-      <<: *db # only the benchmark reads it
-      API_ADDR: api:50051
+      <<: *db # it makes its own API keys, and the benchmark reads jobs
+      API_ADDR: api:50052
+      TLS_CA_FILE: /certs/ca.crt
       CALLBACK_URL: http://testserver:8080
+    volumes: [*ca]
+
+configs:
+  # The socket inside the container is trusted, as in the image's own file. Over
+  # the network there is only TLS with a password: an unencrypted connection
+  # matches no line, so it is refused.
+  pg_hba:
+    content: |
+      local   all all     trust
+      hostssl all all all scram-sha-256
+  kafka_client:
+    content: |
+      security.protocol=SSL
+      ssl.keystore.type=PEM
+      ssl.keystore.location=/certs/tls-combined.pem
+      ssl.truststore.type=PEM
+      ssl.truststore.location=/certs/ca.crt
 
 volumes:
   data:
+  certs:
