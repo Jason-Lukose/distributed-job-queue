@@ -1,8 +1,9 @@
 package api
 
 import (
+	"cmp"
 	"context"
-	"io"
+	"crypto/tls"
 	"log/slog"
 	"net"
 	"sync"
@@ -15,24 +16,32 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/Jason-Lukose/distributed-job-queue/gen/jobqueue/v1"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/devcerts"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testdb"
 )
 
+// fixture is a server as it runs in production, with TLS and login. The embedded
+// client sends the key of whichever tenant a request names; raw sends none.
 type fixture struct {
 	pb.JobQueueServiceClient
+	raw    pb.JobQueueServiceClient
+	keys   map[string]string // by tenant
 	health healthpb.HealthClient
 	pool   *pgxpool.Pool
 	store  *store.Store
 	reg    *prometheus.Registry
+	log    *logBuffer
+	addr   string
+	tls    *tls.Config // the client's
 }
 
 func setup(t *testing.T) fixture {
@@ -41,19 +50,53 @@ func setup(t *testing.T) fixture {
 	if err := store.Migrate(context.Background(), pool); err != nil {
 		t.Fatal(err)
 	}
-	s := store.New(pool)
-	reg := prometheus.NewRegistry()
-	srv := NewServer(s, []string{"checksum", "flaky"}, slog.New(slog.NewTextHandler(io.Discard, nil)), reg)
-	lis := bufconn.Listen(1 << 20)
-	go func() { _ = srv.Serve(lis) }()
-	t.Cleanup(srv.Stop)
-	conn, err := grpc.NewClient("passthrough:///test", grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	f := fixture{pool: pool, store: store.New(pool), keys: map[string]string{}, reg: prometheus.NewRegistry(), log: &logBuffer{}}
+	for _, tenant := range []string{"acme", "globex"} {
+		key, err := f.store.CreateKey(t.Context(), tenant, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.keys[tenant] = key
+	}
+	ca, err := devcerts.NewCA()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
-	return fixture{pb.NewJobQueueServiceClient(conn), healthpb.NewHealthClient(conn), pool, s, reg}
+	files, err := ca.Write(t.TempDir(), "api", -1, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTLS, err := files.Server()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.tls, err = files.Client(); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(f.store, []string{"checksum", "flaky"}, slog.New(slog.NewTextHandler(f.log, nil)), f.reg).Server(serverTLS)
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.addr = lis.Addr().String()
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	dial := func(opts ...grpc.DialOption) *grpc.ClientConn {
+		conn, err := grpc.NewClient(f.addr, append(opts, grpc.WithTransportCredentials(credentials.NewTLS(f.tls)))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+	raw := dial()
+	f.raw, f.health = pb.NewJobQueueServiceClient(raw), healthpb.NewHealthClient(raw)
+	f.JobQueueServiceClient = pb.NewJobQueueServiceClient(dial(grpc.WithUnaryInterceptor(
+		func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, next grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+			key := f.keys[cmp.Or(req.(tenantRequest).GetTenantId(), "acme")]
+			return next(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+key), method, req, reply, cc, opts...)
+		})))
+	return f
 }
 
 func request(edit func(*pb.SubmitJobRequest)) *pb.SubmitJobRequest {
@@ -83,7 +126,7 @@ func TestSubmitValidation(t *testing.T) {
 		"payload at limit":   {func(r *pb.SubmitJobRequest) { r.Payload = make([]byte, 262_144) }, codes.OK},
 		"payload over limit": {func(r *pb.SubmitJobRequest) { r.Payload = make([]byte, 262_145) }, codes.InvalidArgument},
 		"unknown type":       {func(r *pb.SubmitJobRequest) { r.Type = "shell" }, codes.InvalidArgument},
-		"no tenant":          {func(r *pb.SubmitJobRequest) { r.TenantId = "" }, codes.InvalidArgument},
+		"no tenant":          {func(r *pb.SubmitJobRequest) { r.TenantId = "" }, codes.OK},
 		"NUL in key":         {func(r *pb.SubmitJobRequest) { r.IdempotencyKey = "a\x00" }, codes.InvalidArgument},
 		"unknown priority":   {func(r *pb.SubmitJobRequest) { r.Priority = 9 }, codes.InvalidArgument},
 		"too many attempts":  {func(r *pb.SubmitJobRequest) { r.MaxAttempts = 26 }, codes.InvalidArgument},
@@ -308,6 +351,6 @@ func TestRateLimitOverTheWire(t *testing.T) {
 	if !again.GetDeduplicated() || again.GetJob().GetId() != first.GetJob().GetId() {
 		t.Error("a repeat over the limit did not return the original job")
 	}
-	_, err = f.SubmitJob(ctx, request(func(r *pb.SubmitJobRequest) { r.TenantId = "other" }))
+	_, err = f.SubmitJob(ctx, request(func(r *pb.SubmitJobRequest) { r.TenantId = "globex" }))
 	wantCode(t, "another tenant", err, codes.OK)
 }

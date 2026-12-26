@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/tlsconf"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/tracing"
 )
 
@@ -103,9 +105,23 @@ func (e *Env) Duration(name string, def time.Duration) time.Duration {
 // connect by default.
 func (e *Env) OpsAddr() string { return e.String("OPS_ADDR", "127.0.0.1:0") }
 
-// Kafka returns the broker, topic, and group settings.
+// TLSFiles names this program's certificate and the CA that it believes.
+func (e *Env) TLSFiles() tlsconf.Files {
+	return tlsconf.Files{Cert: e.String("TLS_CERT_FILE", ""), Key: e.String("TLS_KEY_FILE", ""), CA: e.String("TLS_CA_FILE", "")}
+}
+
+// Kafka returns the broker, topic, and group settings. Connections use TLS
+// unless KAFKA_TLS is "off".
 func (e *Env) Kafka() queue.Config {
+	var secure *tls.Config
+	if e.String("KAFKA_TLS", "on") != "off" {
+		var err error
+		if secure, err = e.TLSFiles().Client(); err != nil {
+			e.errs = append(e.errs, fmt.Errorf("TLS to Kafka: %w", err))
+		}
+	}
 	return queue.Config{
+		TLS:     secure,
 		Brokers: strings.Split(e.String("KAFKA_BROKERS", "127.0.0.1:9092"), ","),
 		Topic:   e.String("KAFKA_TOPIC", "jobs.ready"),
 		Group:   e.String("KAFKA_GROUP", "workers"),

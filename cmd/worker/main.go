@@ -55,7 +55,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	defer pool.Close()
 	jobs := store.New(pool).WithLimits(limits)
 	jobs.ReportTypes(handlers.Types()...)
-	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(jobs), ops.Alive)
+	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(jobs), ops.Checks{Live: ops.Alive})
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/filters"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
@@ -47,10 +49,7 @@ const (
 	maxMessageBytes = 1 << 20
 )
 
-var (
-	tenantPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
-	uuidPattern   = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
-)
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
 type server struct {
 	pb.UnimplementedJobQueueServiceServer
@@ -58,23 +57,45 @@ type server struct {
 	types []string
 }
 
-// NewServer returns a gRPC server that accepts the given job types.
-func NewServer(s *store.Store, types []string, log *slog.Logger, reg prometheus.Registerer) *grpc.Server {
+// Service is the job service. It can be served in more than one way.
+type Service struct {
+	store   *store.Store
+	types   []string
+	log     *slog.Logger
+	seconds *prometheus.HistogramVec
+}
+
+// New returns a Service that accepts the given job types.
+func New(s *store.Store, types []string, log *slog.Logger, reg prometheus.Registerer) *Service {
 	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name: "jobqueue_api_request_seconds", Help: "Time to answer a request, by method and gRPC code.",
 		Buckets: []float64{.001, .0025, .005, .01, .025, .05, .075, .1, .15, .25, .5, 1, 2.5, 5, 10},
 	}, []string{"method", "code"})
 	reg.MustRegister(seconds)
-	g := grpc.NewServer(
+	return &Service{store: s, types: types, log: log, seconds: seconds}
+}
+
+// Server returns a gRPC server that requires TLS and an API key.
+func (s *Service) Server(cfg *tls.Config) *grpc.Server {
+	return s.server(newLogin(s.store).intercept, grpc.Creds(credentials.NewTLS(cfg)))
+}
+
+// OldServer returns a gRPC server without TLS or login, as every version before
+// Milestone 5 had. It believes whatever tenant a caller names. It exists only so
+// that clients keep working while a system is upgraded.
+func (s *Service) OldServer() *grpc.Server { return s.server(trust) }
+
+func (s *Service) server(who grpc.UnaryServerInterceptor, extra ...grpc.ServerOption) *grpc.Server {
+	g := grpc.NewServer(append(extra,
 		grpc.MaxRecvMsgSize(maxMessageBytes),
 		// Clients look up addresses only when they connect, so without this
 		// they would never find a replica added later.
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: 5 * time.Minute, MaxConnectionAgeGrace: time.Minute}),
 		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithFilter(filters.Not(filters.HealthCheck())))),
-		grpc.ChainUnaryInterceptor(measure(seconds), intercept(log)),
-	)
-	pb.RegisterJobQueueServiceServer(g, &server{store: s, types: types})
-	healthpb.RegisterHealthServer(g, &health{store: s})
+		grpc.ChainUnaryInterceptor(measure(s.seconds), intercept(s.log), who),
+	)...)
+	pb.RegisterJobQueueServiceServer(g, &server{store: s.store, types: s.types})
+	healthpb.RegisterHealthServer(g, &health{store: s.store})
 	return g
 }
 
@@ -154,6 +175,7 @@ func invalid(format string, args ...any) error {
 
 func (s *server) SubmitJob(ctx context.Context, r *pb.SubmitJobRequest) (*pb.SubmitJobResponse, error) {
 	n, err := s.newJob(r)
+	n.TenantID = tenantOf(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -167,11 +189,8 @@ func (s *server) SubmitJob(ctx context.Context, r *pb.SubmitJobRequest) (*pb.Sub
 
 func (s *server) newJob(r *pb.SubmitJobRequest) (store.NewJob, error) {
 	n := store.NewJob{
-		TenantID: r.GetTenantId(), Type: r.GetType(), Payload: r.GetPayload(), IdempotencyKey: r.GetIdempotencyKey(),
+		Type: r.GetType(), Payload: r.GetPayload(), IdempotencyKey: r.GetIdempotencyKey(),
 		Priority: int16(pb.JobPriority_JOB_PRIORITY_NORMAL), MaxAttempts: defaultAttempts, Timeout: defaultTimeout,
-	}
-	if err := checkTenant(n.TenantID); err != nil {
-		return n, err
 	}
 	if !slices.Contains(s.types, n.Type) {
 		return n, invalid("type must be one of: %s", strings.Join(s.types, ", "))
@@ -215,7 +234,7 @@ func (s *server) GetJob(ctx context.Context, r *pb.GetJobRequest) (*pb.GetJobRes
 	if err := checkTarget(r); err != nil {
 		return nil, err
 	}
-	job, err := s.store.Get(ctx, r.GetTenantId(), r.GetJobId())
+	job, err := s.store.Get(ctx, tenantOf(ctx), r.GetJobId())
 	if err != nil {
 		return nil, err
 	}
@@ -234,9 +253,6 @@ func (s *server) GetJob(ctx context.Context, r *pb.GetJobRequest) (*pb.GetJobRes
 }
 
 func (s *server) ListJobs(ctx context.Context, r *pb.ListJobsRequest) (*pb.ListJobsResponse, error) {
-	if err := checkTenant(r.GetTenantId()); err != nil {
-		return nil, err
-	}
 	size := int(r.GetPageSize())
 	switch {
 	case size == 0:
@@ -260,7 +276,7 @@ func (s *server) ListJobs(ctx context.Context, r *pb.ListJobsRequest) (*pb.ListJ
 		return nil, invalid("page_token is not valid")
 	}
 	// Ask for one extra to learn whether another page exists.
-	jobs, err := s.store.List(ctx, r.GetTenantId(), want, string(before), size+1)
+	jobs, err := s.store.List(ctx, tenantOf(ctx), want, string(before), size+1)
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +295,7 @@ func (s *server) CancelJob(ctx context.Context, r *pb.CancelJobRequest) (*pb.Can
 	if err := checkTarget(r); err != nil {
 		return nil, err
 	}
-	job, err := s.store.Cancel(ctx, r.GetTenantId(), r.GetJobId())
+	job, err := s.store.Cancel(ctx, tenantOf(ctx), r.GetJobId())
 	if err != nil {
 		return nil, err
 	}
@@ -290,28 +306,14 @@ func (s *server) RetryJob(ctx context.Context, r *pb.RetryJobRequest) (*pb.Retry
 	if err := checkTarget(r); err != nil {
 		return nil, err
 	}
-	job, err := s.store.Replay(ctx, r.GetTenantId(), r.GetJobId())
+	job, err := s.store.Replay(ctx, tenantOf(ctx), r.GetJobId())
 	if err != nil {
 		return nil, err
 	}
 	return &pb.RetryJobResponse{Job: toProto(job)}, nil
 }
 
-func checkTenant(id string) error {
-	if !tenantPattern.MatchString(id) {
-		return invalid("tenant_id must be 1 to 128 letters, digits, dots, dashes, or underscores")
-	}
-	return nil
-}
-
-func checkTarget(r interface {
-	GetTenantId() string
-	GetJobId() string
-},
-) error {
-	if err := checkTenant(r.GetTenantId()); err != nil {
-		return err
-	}
+func checkTarget(r interface{ GetJobId() string }) error {
 	if !uuidPattern.MatchString(r.GetJobId()) {
 		return invalid("job_id must be a UUID")
 	}

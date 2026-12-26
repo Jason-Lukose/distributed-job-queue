@@ -2,6 +2,7 @@ package queue_test
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"github.com/Jason-Lukose/distributed-job-queue/internal/devcerts"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/queue"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testkafka"
 )
@@ -69,7 +71,7 @@ func TestTopicSetup(t *testing.T) {
 	}
 	// A topic with another partition count must be reported, not accepted.
 	other := testkafka.New(t)
-	client, err := kgo.NewClient(kgo.SeedBrokers(other.Brokers...))
+	client, err := kgo.NewClient(kgo.SeedBrokers(other.Brokers...), kgo.DialTLSConfig(other.TLS))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +92,7 @@ func TestSendReachesEveryPartitionEvenly(t *testing.T) {
 		ids = append(ids, jobID(i))
 	}
 	send(t, cfg, ids...)
-	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...))
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.DialTLSConfig(cfg.TLS))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +182,7 @@ func TestRecoversFromRecreatedTopic(t *testing.T) {
 	}
 	receive(jobID(1))
 
-	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...))
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.DialTLSConfig(cfg.TLS))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +254,7 @@ func TestLaterCommitCoversEarlierFailure(t *testing.T) {
 
 func committed(t *testing.T, cfg queue.Config) (n int64) {
 	t.Helper()
-	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...))
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.DialTLSConfig(cfg.TLS))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,4 +267,48 @@ func committed(t *testing.T, cfg queue.Config) (n int64) {
 		offsets.Each(func(o kadm.OffsetResponse) { n += max(o.At, 0) })
 	}
 	return n
+}
+
+// Kafka holds no secrets, but whoever can write to it can make workers busy.
+func TestKafkaRefusesStrangers(t *testing.T) {
+	t.Parallel()
+	cfg := testkafka.WithTopic(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	ping := func(secure *tls.Config) error {
+		client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.DialTLSConfig(secure), kgo.RequestRetries(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		return client.Ping(ctx)
+	}
+	if err := ping(cfg.TLS); err != nil {
+		t.Fatalf("our own certificate: %v", err)
+	}
+	ca, err := devcerts.NewCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := ca.Write(t.TempDir(), "stranger", -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := files.Client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger.RootCAs = cfg.TLS.RootCAs // it knows Kafka, but Kafka does not know it
+	for name, secure := range map[string]*tls.Config{
+		"unencrypted":         nil,
+		"no certificate":      {RootCAs: cfg.TLS.RootCAs, MinVersion: tls.VersionTLS13},
+		"unknown certificate": stranger,
+	} {
+		if err := ping(secure); err == nil {
+			t.Errorf("%s: Kafka answered", name)
+		}
+	}
+	if ctx.Err() != nil {
+		t.Error("refused only by running out of time, which proves nothing")
+	}
 }

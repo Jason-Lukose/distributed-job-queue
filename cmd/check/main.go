@@ -7,9 +7,12 @@
 //	check dead -n 1    jobs that must fail for good
 //	check fair -max-running 16  see fair.go
 //	check bench -rate 1000 -for 10m  speed at a fixed rate; see bench.go
+//
+// It makes API keys for its own tenants in PostgreSQL and deletes them at the end.
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,17 +26,20 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	pb "github.com/Jason-Lukose/distributed-job-queue/gen/jobqueue/v1"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/app"
+	"github.com/Jason-Lukose/distributed-job-queue/internal/store"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/testserver"
 )
 
 type checker struct {
 	pb.JobQueueServiceClient
+	keys     *keyring
+	tenant   string // if set, every spread job belongs to it
 	run      string // starts every tenant name, so that runs stay apart
 	callback string // base URL of the test server
 	over     time.Duration
@@ -63,6 +69,7 @@ func run() error {
 	outage := flags.Bool("outage", false, "repeat calls that fail, and require that some do")
 	over := flags.Duration("over", 0, "spread the submissions over this time")
 	each := flags.Duration("each", 10*time.Second, "how long each slow job runs")
+	tenant := flags.String("tenant", "", "submit every job for this tenant, to look at them with its key")
 	maxRunning := flags.Int("max-running", 48, "running limit of each tenant")
 	rate := flags.Int("rate", 1000, "submissions a second")
 	length := flags.Duration("for", time.Minute, "how long to keep up the rate")
@@ -72,8 +79,17 @@ func run() error {
 	defer cancel()
 
 	var env app.Env
-	conn, err := grpc.NewClient(env.String("API_ADDR", "127.0.0.1:50051"),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	secure, err := env.TLSFiles().Client()
+	if err != nil {
+		return err
+	}
+	pool, err := app.OpenDB(ctx, 2)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	conn, err := grpc.NewClient(env.String("API_ADDR", "127.0.0.1:50052"),
+		grpc.WithTransportCredentials(credentials.NewTLS(secure)),
 		// Use every API replica that DNS returns, not just the first.
 		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
@@ -85,11 +101,14 @@ func run() error {
 		JobQueueServiceClient: pb.NewJobQueueServiceClient(conn),
 		run:                   fmt.Sprintf("check-%d", time.Now().UnixNano()),
 		callback:              env.String("CALLBACK_URL", "http://127.0.0.1:8080"),
+		tenant:                *tenant,
 		over:                  *over,
 		refused:               &atomic.Int64{},
 		outage:                *outage,
 		failed:                &atomic.Int64{},
 	}
+	c.keys = &keyring{store: store.New(pool), run: c.run, byTenant: map[string]string{}}
+	defer c.keys.remove(pool)
 	switch os.Args[1] {
 	case "smoke":
 		return c.smoke(ctx)
@@ -102,7 +121,7 @@ func run() error {
 	case "fair":
 		return c.fair(ctx, *maxRunning)
 	case "bench":
-		return c.bench(ctx, *rate, *length, *analyze)
+		return c.bench(ctx, pool, *rate, *length, *analyze)
 	}
 	return fmt.Errorf("unknown check %q", os.Args[1])
 }
@@ -135,8 +154,8 @@ const tenants = 8
 // spread gives job i a tenant and a priority, each evenly.
 func (c checker) spread(i int, kind, payload string) job {
 	return job{
-		tenant: fmt.Sprintf("%s-%d", c.run, i%tenants), kind: kind, payload: payload,
-		key: fmt.Sprintf("load-%d", i), priority: pb.JobPriority(i/3%3 + 1), //nolint:gosec // 1 to 3
+		tenant: cmp.Or(c.tenant, fmt.Sprintf("%s-%d", c.run, i%tenants)), kind: kind, payload: payload,
+		key: fmt.Sprintf("%s-%d", c.run, i), priority: pb.JobPriority(i/3%3 + 1), //nolint:gosec // 1 to 3
 	}
 }
 
@@ -320,6 +339,10 @@ func (c checker) submit(ctx context.Context, j job) (ref, error) {
 }
 
 func (c checker) once(ctx context.Context, j job) (ref, error) {
+	ctx, err := c.keys.login(ctx, j.tenant)
+	if err != nil {
+		return ref{}, err
+	}
 	r, err := c.SubmitJob(ctx, &pb.SubmitJobRequest{
 		TenantId: j.tenant, Type: j.kind, Payload: []byte(j.payload), IdempotencyKey: j.key, Priority: j.priority,
 		Timeout: durationpb.New(5 * time.Minute), // slow jobs outlast the default
@@ -349,6 +372,10 @@ func (c checker) keepTrying(ctx context.Context, j job) (id ref, tries int, err 
 
 // finish waits for a job to reach a final state.
 func (c checker) finish(ctx context.Context, id ref) (*pb.GetJobResponse, error) {
+	ctx, err := c.keys.login(ctx, id.tenant)
+	if err != nil {
+		return nil, err
+	}
 	for {
 		got, err := c.GetJob(ctx, &pb.GetJobRequest{TenantId: id.tenant, JobId: id.id})
 		if err != nil && c.outage && status.Code(err) != codes.NotFound && ctx.Err() == nil {

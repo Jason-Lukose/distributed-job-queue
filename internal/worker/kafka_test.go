@@ -44,7 +44,7 @@ func announce(t *testing.T, cfg queue.Config, ids ...string) {
 // lag returns a function that counts messages Kafka still considers waiting.
 func lag(t *testing.T, cfg queue.Config) func() int64 {
 	t.Helper()
-	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...))
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.DialTLSConfig(cfg.TLS))
 	if err != nil {
 		t.Fatal(err)
 	}

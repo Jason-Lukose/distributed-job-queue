@@ -36,7 +36,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	defer producer.Close()
 	log.Info("started")
 	p := publisher.New(store.New(pool), producer, poll, retry, log)
-	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(), p.Health)
+	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(), ops.Checks{Live: p.Health})
 	if err != nil {
 		return err
 	}

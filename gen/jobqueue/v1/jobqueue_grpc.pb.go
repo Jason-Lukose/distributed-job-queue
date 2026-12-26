@@ -32,6 +32,10 @@ const (
 //
 // JobQueueService accepts background jobs and reports on them. Delivery is at
 // least once: a job may run more than once, so its effects must be repeatable.
+//
+// Every call needs an API key, sent as metadata "authorization: Bearer <key>". A
+// key works for one tenant. tenant_id may be left empty in any request; naming a
+// tenant other than the key's is refused.
 type JobQueueServiceClient interface {
 	// SubmitJob returns only after the job is committed to PostgreSQL.
 	SubmitJob(ctx context.Context, in *SubmitJobRequest, opts ...grpc.CallOption) (*SubmitJobResponse, error)
@@ -110,6 +114,10 @@ func (c *jobQueueServiceClient) RetryJob(ctx context.Context, in *RetryJobReques
 //
 // JobQueueService accepts background jobs and reports on them. Delivery is at
 // least once: a job may run more than once, so its effects must be repeatable.
+//
+// Every call needs an API key, sent as metadata "authorization: Bearer <key>". A
+// key works for one tenant. tenant_id may be left empty in any request; naming a
+// tenant other than the key's is refused.
 type JobQueueServiceServer interface {
 	// SubmitJob returns only after the job is committed to PostgreSQL.
 	SubmitJob(context.Context, *SubmitJobRequest) (*SubmitJobResponse, error)
