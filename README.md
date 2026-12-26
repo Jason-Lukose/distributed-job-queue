@@ -2,7 +2,7 @@
 
 Applications often need slow or unreliable work, such as sending webhooks or processing files, to finish even when a server crashes. This service accepts those jobs over gRPC, runs them on workers, and keeps accepted jobs safe when a worker, the scheduler, or Kafka fails.
 
-**Status:** Milestone 4 of 5. The system runs on Docker Compose or on a local Kubernetes cluster, with autoscaling, a dashboard, alerts, and traces. Its speed and its behaviour in failures have been measured. Login, TLS, and a short cloud demo come next; see [PLAN.md](PLAN.md).
+**Status:** Milestone 4 of 5. The system runs on Docker Compose or on a local Kubernetes cluster, with autoscaling, a dashboard, alerts, and traces. Its speed and its behaviour in failures have been measured. Login and TLS are planned next; see [PLAN.md](PLAN.md).
 
 ## Measured results
 
@@ -120,4 +120,4 @@ You also need Go 1.27. `make setup` installs the other tools into `./bin`, and `
 
 ## Cost
 
-Everything here runs locally for free. A later milestone includes a short, optional cloud demo that costs money.
+Nothing. Everything runs locally, and no cloud account is needed.

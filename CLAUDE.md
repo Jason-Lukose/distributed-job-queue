@@ -7,9 +7,9 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 5, login, TLS, and a short cloud demo; the plan is waiting for Jason's approval. No code and no spending until then
+Milestone: 5, finish locally (login, TLS, status page, material for visitors). Nothing built yet; confirm with Jason before starting
 Done: Milestones 1 and 2, merged 2026-12-24; Milestone 3, priorities (Q-16), tenant limits (Q-17), and Milestone 4, merged 2026-12-25. Acceptance checks passed from fresh clones
-Next: approval of PLAN.md. The design quiz is still owed for everything so far
+Next: Jason decides how much of PLAN.md to build. The design quiz is still owed for everything so far
 Known issues:
 - Workers finish about 1,200 to 1,600 small jobs a second; above that a backlog grows
 - Past about 2,700 submissions a second, calls time out and throughput collapses: the API has 20 database connections and does not refuse calls early
@@ -81,6 +81,7 @@ Where things live:
 - **Tests:** store and concurrency tests run against real PostgreSQL, not mocks. Wait on conditions, not fixed sleeps.
 - **Data:** synthetic only. No secrets in Git, logs, screenshots, or videos.
 - **Commits:** small, imperative subject, with the requirement ID where one applies (`Q-03: reject reused key with new payload`). Do not commit code Jason cannot explain.
+- **Cost:** spend no money. No cloud resources, free trials, or paid services; the cloud demo and Terraform (Q-29) are dropped.
 - **Milestones:** one at a time. At the end: run the acceptance checks, show real output, quiz Jason on the design, update this file.
 - **Privacy:** this repository is public. `PROJECT_REQUIREMENTS.md` stays local and must never be committed.
 - **Paths:** the local folder name contains spaces; quote paths in scripts and the Makefile.
