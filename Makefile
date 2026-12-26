@@ -132,12 +132,20 @@ k8s-down: ## Delete the local cluster and its data
 fairness-check: images ## Flood the queue as one tenant; others and low priorities must go on
 	scripts/fairness-check.sh
 
+RATE ?= 1000
+FOR ?= 60s
+
+.PHONY: bench
+bench: images ## Measure speed at RATE submissions a second FOR some time
+	scripts/bench.sh $(RATE) $(FOR)
+
 RUNS ?= 3
 
 .PHONY: failure-check
 failure-check: images ## Break each part of the system under load; no job may be lost
 	@for run in $$(seq 1 $(RUNS)); do \
-		$(MAKE) --no-print-directory -j 2 RUN=$$run fail-workers fail-kafka fail-kafka-wipe fail-scheduler fail-publisher || exit 1; \
+		$(MAKE) --no-print-directory -j 4 RUN=$$run fail-workers fail-kafka fail-postgres fail-pause \
+		  fail-duplicates fail-kafka-wipe fail-scheduler fail-publisher || exit 1; \
 	done
 
 # Output is held and printed whole, so parallel checks do not mix.

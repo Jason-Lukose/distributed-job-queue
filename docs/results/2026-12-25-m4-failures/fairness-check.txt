@@ -1,0 +1,193 @@
+docker compose --profile tools build
+ Image jobqueue-api:local Building 
+ Image jobqueue-testserver:local Building 
+ Image jobqueue-scheduler:local Building 
+ Image jobqueue-check:local Building 
+ Image jobqueue-worker:local Building 
+ Image jobqueue-publisher:local Building 
+ Image jobqueue-migrate:local Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 3.69kB done
+#1 DONE 0.0s
+
+#2 [testserver internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.04kB done
+#2 DONE 0.0s
+
+#3 [scheduler internal] load metadata for docker.io/library/golang:1.27.5-alpine
+#3 DONE 0.0s
+
+#4 [testserver internal] load metadata for gcr.io/distroless/static-debian13:nonroot
+#4 DONE 0.0s
+
+#5 [migrate internal] load .dockerignore
+#5 transferring context: 90B done
+#5 DONE 0.0s
+
+#6 [testserver build 1/9] FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+#6 resolve docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa done
+#6 DONE 0.0s
+
+#7 [worker base 1/1] FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 done
+#7 DONE 0.0s
+
+#8 [worker internal] load build context
+#8 transferring context: 3.75kB done
+#8 DONE 0.0s
+
+#9 [check build 4/9] RUN go mod download
+#9 CACHED
+
+#10 [check build 9/9] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
+#10 CACHED
+
+#11 [check build 2/9] WORKDIR /src
+#11 CACHED
+
+#12 [check build 8/9] COPY migrations migrations
+#12 CACHED
+
+#13 [check build 3/9] COPY go.mod go.sum ./
+#13 CACHED
+
+#14 [check build 5/9] COPY cmd cmd
+#14 CACHED
+
+#15 [check build 7/9] COPY internal internal
+#15 CACHED
+
+#16 [check build 6/9] COPY gen gen
+#16 CACHED
+
+#17 [scheduler scheduler 1/1] COPY --from=build /out/scheduler /app
+#17 CACHED
+
+#18 [testserver testserver 1/1] COPY --from=build /out/testserver /app
+#18 CACHED
+
+#19 [worker worker 1/1] COPY --from=build /out/worker /app
+#19 CACHED
+
+#20 [worker] exporting to image
+#20 exporting layers
+#20 ...
+
+#21 [publisher publisher 1/1] COPY --from=build /out/publisher /app
+#21 CACHED
+
+#22 [check check 1/1] COPY --from=build /out/check /app
+#22 CACHED
+
+#23 [migrate migrate 1/1] COPY --from=build /out/migrate /app
+#23 CACHED
+
+#24 [api api 1/1] COPY --from=build /out/api /app
+#24 CACHED
+
+#20 [worker] exporting to image
+#20 exporting layers done
+#20 exporting manifest sha256:f4ecc39c1051885d867b78a6895f5582705af4932a95322a0c218ea4b57f6e57 0.0s done
+#20 exporting config sha256:d1af0b1508ec01bb516d80ff25ddba33b547a7e7960536881c69c2afd742a5a2 done
+#20 exporting attestation manifest sha256:0fe6197c3a92211f112f13cf0f5c1e0fbf39c2c44795e08e033dfe0e66df68bf
+#20 exporting attestation manifest sha256:0fe6197c3a92211f112f13cf0f5c1e0fbf39c2c44795e08e033dfe0e66df68bf 0.0s done
+#20 exporting manifest list sha256:8a5ddb3c038b321c84ce6ba20a6fba20f998c9645a5fc900bb84b8b7a8d38e07 0.0s done
+#20 naming to docker.io/library/jobqueue-worker:local done
+#20 unpacking to docker.io/library/jobqueue-worker:local 0.0s done
+#20 DONE 0.2s
+
+#25 [migrate] exporting to image
+#25 exporting layers done
+#25 exporting manifest sha256:1eac4099391e9ddaade920f47b59f9fcbf48a44c33fae98cfa98910ecc9a7fce done
+#25 exporting config sha256:747f540dd9e281ecc1f3e3daa95e6c55444cee4f395e2a32e454bce8fe8e92cb done
+#25 exporting attestation manifest sha256:31dfadd8911e42be629651fff95d187f0e47610953f543257e4408cf43cc0da7 0.0s done
+#25 exporting manifest list sha256:94485d8b08b9a8bdd9f056122302890ed498c5e60b036c3976699959a6b59c3b 0.0s done
+#25 naming to docker.io/library/jobqueue-migrate:local done
+#25 unpacking to docker.io/library/jobqueue-migrate:local 0.0s done
+#25 DONE 0.2s
+
+#26 [testserver] exporting to image
+#26 exporting layers done
+#26 exporting manifest sha256:fa22306fa3eb24a33b5f83e492c37472ab220e93681e40c2bd895f9a6684bedc 0.0s done
+#26 exporting config sha256:eba3bbcb4a0b5a79da0f739b915b3ef3966b816c751a714674f2c0df92d4d76a done
+#26 exporting attestation manifest sha256:562764216ec843acc6725c9643a76c4b22200f6b77b5fc6817aaf5db811ba110 0.0s done
+#26 exporting manifest list sha256:d91e5e035ce999f90d0e0041091528966fc2d98a79abbc13b1044dce49b1c7b4 0.0s done
+#26 naming to docker.io/library/jobqueue-testserver:local done
+#26 unpacking to docker.io/library/jobqueue-testserver:local 0.0s done
+#26 DONE 0.2s
+
+#27 [scheduler] exporting to image
+#27 exporting layers done
+#27 exporting manifest sha256:b075c573b81355f37b1fd8636232af8707b47fcd493b2e4d2c3cc5eaed89d30b 0.0s done
+#27 exporting config sha256:98dc8b0c076c297ed5669c071d30f3bdab6546d84ee0360e5e22fc7835f0dff8 done
+#27 exporting attestation manifest sha256:3c232e2d4a39f8e95859ceb6df7d812fae054d9a2aa18a0803a9101ed6024fb7 0.0s done
+#27 exporting manifest list sha256:2e5947f2897273775366acb3a11a5729b72288d2ad21e7f1e1c1a304f38c4f8d 0.0s done
+#27 naming to docker.io/library/jobqueue-scheduler:local done
+#27 unpacking to docker.io/library/jobqueue-scheduler:local 0.0s done
+#27 DONE 0.2s
+
+#28 [check] exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:67c6a6311ea3fdd78d1d92a1065b8136cf128aa97b53ae8691927836f4f39638 0.0s done
+#28 exporting config sha256:1be9eca3610e4923b69631ad2f7f827a7d1d127217a01e75b13f68bd1e000a01 done
+#28 exporting attestation manifest sha256:445f53ddd1f423fae63c09b0a147de2dfd26d182b0e0a57156f49bdaf05f08ee 0.0s done
+#28 exporting manifest list sha256:bdd6d0a234092251667b1c2343f4d59580e1fc44f645744eabfab87e18ae36f7 0.0s done
+#28 naming to docker.io/library/jobqueue-check:local done
+#28 unpacking to docker.io/library/jobqueue-check:local 0.0s done
+#28 DONE 0.2s
+
+#29 [publisher] exporting to image
+#29 exporting layers done
+#29 exporting manifest sha256:acf059fccc93dec1c41ca99c7631b920084818cc3e0005b940cb326067763cd7 0.0s done
+#29 exporting config sha256:06356e7118602718d1e635d2c58ee4a6ca87d0e3b6a474c0d8b414dd609220a4 done
+#29 exporting attestation manifest sha256:94b8ae35e32871583d33b6d2d19f97922c458dc98af983cd463d6bc9108d3a2f 0.0s done
+#29 exporting manifest list sha256:c0be5727f0717ebbc2e32738231719fc882893018fa596b42e4362101c22d602 0.0s done
+#29 naming to docker.io/library/jobqueue-publisher:local done
+#29 unpacking to docker.io/library/jobqueue-publisher:local 0.0s done
+#29 DONE 0.2s
+
+#30 [api] exporting to image
+#30 exporting layers done
+#30 exporting manifest sha256:2ff0222661c93b270ec2afff9dd95f289ba4e7848a1b02a16fe3e8767b2548ce 0.0s done
+#30 exporting config sha256:d8a17e26bfcb1c66bf8326000caddfebb56f12df6350cb9708991568d60a4e96 0.0s done
+#30 exporting attestation manifest sha256:f7d1d4511810888c5fa5486dcfc53363f5748eadedd447efe7943285d6bf7e57 0.0s done
+#30 exporting manifest list sha256:b580b2c52adf27e815b333dffd2e98a6be9cf22a72c5b5e904b13fee17a479f8 done
+#30 naming to docker.io/library/jobqueue-api:local done
+#30 unpacking to docker.io/library/jobqueue-api:local 0.0s done
+#30 DONE 0.2s
+
+#31 [migrate] resolving provenance for metadata file
+#31 ...
+
+#32 [testserver] resolving provenance for metadata file
+#32 DONE 0.1s
+
+#33 [publisher] resolving provenance for metadata file
+#33 DONE 0.1s
+
+#34 [api] resolving provenance for metadata file
+#34 DONE 0.1s
+
+#35 [check] resolving provenance for metadata file
+#35 DONE 0.0s
+
+#31 [migrate] resolving provenance for metadata file
+#31 DONE 0.1s
+
+#36 [scheduler] resolving provenance for metadata file
+#36 DONE 0.0s
+
+#37 [worker] resolving provenance for metadata file
+#37 DONE 0.0s
+ Image jobqueue-publisher:local Built 
+ Image jobqueue-migrate:local Built 
+ Image jobqueue-worker:local Built 
+ Image jobqueue-scheduler:local Built 
+ Image jobqueue-testserver:local Built 
+ Image jobqueue-api:local Built 
+ Image jobqueue-check:local Built 
+scripts/fairness-check.sh
+flood:      500 jobs, 452 submissions refused, at most 16 running (limit 16)
+quiet:      20 jobs started after [70ms 82ms 93ms 100ms 91ms 117ms 132ms 31ms 41ms 33ms 44ms 66ms 57ms 63ms 93ms 90ms 98ms 120ms 15ms 13ms]
+priorities: the last of 10 low jobs started 10.103s before the last of 400 high ones, after 78 high jobs had passed it
+PASS

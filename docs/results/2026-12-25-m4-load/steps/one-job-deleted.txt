@@ -1,0 +1,24 @@
+date:      2026-12-25 23:50 UTC
+commit:    ba0d038
+hardware:  Apple M5 Pro; Docker 29.6.1 with 15 CPUs and 8320815104 bytes of memory
+command:   DISK_MS=3 WATCH=0 K6=0 ANALYZE=1 API_CONNS=20 scripts/bench.sh 300 20s
+workers:   4 with 8 slots each
+
+row counts refreshed after the warm-up: true
+planned:        300 a second for 20s
+accepted:       6000 of 6000 (300.0 a second)
+not accepted:   0; 0 more needed a second try
+latency ms:     p50 7.2, p95 9.3, p99 10.5, max 29.1
+  without the generator's own delay: p50 6.6, p99 9.6
+generator late: p99 1.5 ms, max 2.8 ms
+time to start:  p50 0.085 s, p99 0.151 s after acceptance
+backlog clear:  0.2 s after the last submission
+lost:           1 missing, 0 unfinished, 0 dead
+stored without a reply reaching the client: 0
+
+   from   accepted/s   finished/s   backlog at end   p99 ms
+     0s          300          297               25     10.3
+    10s          300          300               22     10.6
+    20s            0            2                0      0.0
+FAIL: accepted jobs were lost or did not finish
+

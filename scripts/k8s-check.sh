@@ -5,11 +5,13 @@
 #   scale    a burst of slow jobs adds workers, running jobs keep them, and
 #            their number goes back to the minimum
 #   alert    stopped workers and a dead job each raise an alert in Alertmanager
-#   upgrade  every pod is replaced and a node is drained while jobs arrive
+#   upgrade  F-6: from the previous release to this version, with a node drained,
+#            while jobs arrive. FROM=<commit> names another version to start from
 set -euo pipefail
 source "$(dirname "$0")/k8s.sh"
 exists || die "no cluster named $CLUSTER: run make k8s-up"
 
+release_dir=""
 HPA=keda-hpa-jobqueue-worker
 trap 'code=$?; cleanup; [[ $code == 0 ]] || diagnose; exit $code' EXIT
 cleanup() { :; }
@@ -88,17 +90,46 @@ alert() {
 pods() { kc get pods -l app.kubernetes.io/instance=jobqueue --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort; }
 
 upgrade() {
-  local started=$SECONDS before after stayed
-  cleanup() { kc uncordon "$CLUSTER-worker" >/dev/null; }
+  local started before after stayed old values s file schema new_tags=() old_tags=() pids=()
+  old="$(git rev-parse --short "${FROM:-$(git log --merges --first-parent -n 1 --format=%H HEAD^)}")"
+  values="$(helm_ get values jobqueue -o json)"
+  release_dir="$(mktemp -d)"
+  cleanup() { kc uncordon "$CLUSTER-worker" >/dev/null; rm -rf "$release_dir"; }
+  schema() { echo "SELECT max(version_id) FROM goose_db_version" | sql; }
+  deploy() { # <chart> <image tags>...
+    helm_ upgrade jobqueue "$1" -f - --reset-values --wait=watcher --wait-for-jobs --timeout 4m "${@:2}" \
+      >/dev/null <<<"$values"
+  }
+
+  say "going back to $old"
+  git archive "$old" | tar -x -C "$release_dir"
+  for s in api publisher scheduler worker migrate; do
+    docker build --quiet --target "$s" -t "jobqueue-$s:$old" "$release_dir" >/dev/null & pids+=($!)
+  done
+  for s in "${pids[@]}"; do wait "$s"; done
+  for s in api publisher scheduler worker migrate; do
+    docker tag "jobqueue-$s:local" "jobqueue-$s:$(tag_of "$s")"
+    load workers "jobqueue-$s:$old" "jobqueue-$s:$(tag_of "$s")" >/dev/null 2>&1
+    old_tags+=(--set-string "image.tags.$s=$old")
+    new_tags+=(--set-string "image.tags.$s=$(tag_of "$s")")
+  done
+  deploy "$release_dir/deploy/chart/jobqueue" "${old_tags[@]}"
+  # Undo newer migrations too, so that the upgrade has to run them under load.
+  for file in $(ls -r migrations/*.sql); do
+    [[ ! -e "$release_dir/$file" ]] || continue
+    { sed '1,/^-- +goose Down/d' "$file"
+      echo "DELETE FROM goose_db_version WHERE version_id = $((10#$(basename "$file" | cut -d_ -f1)));"; } | sql
+  done
+  schema="$(schema)"
+  started=$SECONDS
   before="$(pods)"
   start_check load -n 3000 -over 100s -wait 6m -graceful
   for _ in $(seq 1 60); do (($(jobs_in running) == 0)) || break; sleep 1; done
 
-  say "upgrading every service"
-  helm_ upgrade jobqueue "$CHART" --reuse-values --wait=watcher --timeout 4m \
-    --set-string "api.env.RESTARTED=$started$$" --set-string "publisher.env.RESTARTED=$started$$" \
-    --set-string "scheduler.env.RESTARTED=$started$$" --set-string "worker.env.RESTARTED=$started$$" >/dev/null
-  echo "upgraded after $((SECONDS - started)) s"
+  say "upgrading to this version"
+  deploy "$CHART" "${new_tags[@]}"
+  echo "upgraded after $((SECONDS - started)) s; schema version $schema to $(schema)"
+  [[ "$(schema)" == "$((10#$(ls migrations/*.sql | tail -1 | xargs basename | cut -d_ -f1)))" ]] || die "the migrations did not run"
   say "draining $CLUSTER-worker"
   kc drain "$CLUSTER-worker" --ignore-daemonsets --delete-emptydir-data --timeout=180s | grep evicted
   echo "drained after $((SECONDS - started)) s"
@@ -108,7 +139,7 @@ upgrade() {
   [[ "$stayed" == 0 ]] || die "$stayed old pods are still running"
   [[ -z "$(check_state)" ]] || die "the load ended before the drain did, so this run proves nothing"
   finish_check
-  echo "PASS: every pod was replaced and a node drained while jobs arrived"
+  echo "PASS: upgraded from $old and drained a node while jobs arrived"
 }
 
 case "${1:-}" in

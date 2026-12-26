@@ -6,6 +6,7 @@
 //	check slow -n 300  jobs that only take time; each must use one attempt
 //	check dead -n 1    jobs that must fail for good
 //	check fair -max-running 16  see fair.go
+//	check bench -rate 1000 -for 10m  speed at a fixed rate; see bench.go
 package main
 
 import (
@@ -37,6 +38,9 @@ type checker struct {
 	callback string // base URL of the test server
 	over     time.Duration
 	refused  *atomic.Int64 // submissions over a tenant's rate
+	// outage makes load repeat calls that fail, and count them.
+	outage bool
+	failed *atomic.Int64
 }
 
 func main() {
@@ -49,16 +53,20 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: check smoke | load | slow | dead | fair [flags]")
+		return errors.New("usage: check smoke | load | slow | dead | fair | bench [flags]")
 	}
 	flags := flag.NewFlagSet("check", flag.ExitOnError)
 	n := flags.Int("n", 300, "jobs to submit")
 	wait := flags.Duration("wait", 90*time.Second, "how long to wait for jobs to finish")
 	graceful := flags.Bool("graceful", false, "fail if any lease expired")
 	crash := flags.Bool("expect-crash", false, "fail unless at least one lease expired")
+	outage := flags.Bool("outage", false, "repeat calls that fail, and require that some do")
 	over := flags.Duration("over", 0, "spread the submissions over this time")
 	each := flags.Duration("each", 10*time.Second, "how long each slow job runs")
 	maxRunning := flags.Int("max-running", 48, "running limit of each tenant")
+	rate := flags.Int("rate", 1000, "submissions a second")
+	length := flags.Duration("for", time.Minute, "how long to keep up the rate")
+	analyze := flags.Bool("analyze", true, "refresh the row counts of PostgreSQL before measuring")
 	_ = flags.Parse(os.Args[2:])
 	ctx, cancel := context.WithTimeout(context.Background(), *wait)
 	defer cancel()
@@ -79,6 +87,8 @@ func run() error {
 		callback:              env.String("CALLBACK_URL", "http://127.0.0.1:8080"),
 		over:                  *over,
 		refused:               &atomic.Int64{},
+		outage:                *outage,
+		failed:                &atomic.Int64{},
 	}
 	switch os.Args[1] {
 	case "smoke":
@@ -91,6 +101,8 @@ func run() error {
 		return c.same(ctx, *n, `{"fail_rate":1,"permanent":true}`, pb.JobStatus_JOB_STATUS_DEAD)
 	case "fair":
 		return c.fair(ctx, *maxRunning)
+	case "bench":
+		return c.bench(ctx, *rate, *length, *analyze)
 	}
 	return fmt.Errorf("unknown check %q", os.Args[1])
 }
@@ -165,6 +177,9 @@ func (c checker) load(ctx context.Context, n int, expectCrash, graceful bool) er
 		return err
 	}
 	fmt.Println("accepted:             ", len(ids))
+	if c.outage {
+		fmt.Println("calls that failed:    ", c.failed.Load())
+	}
 
 	var missing, unfinished, wronglyDead, expired int
 	var callbacks []string // IDs of jobs reported as delivered
@@ -222,6 +237,8 @@ func (c checker) load(ctx context.Context, n int, expectCrash, graceful bool) er
 		return errors.New("jobs ended dead that should have been retried")
 	case undelivered > 0:
 		return errors.New("a callback was reported as succeeded but never arrived")
+	case c.outage && c.failed.Load() == 0:
+		return errors.New("no call failed, so there was no outage and this run proves nothing")
 	case graceful && expired > 0:
 		return errors.New("a lease expired, so a worker did not stop cleanly")
 	case expectCrash && expired == 0:
@@ -254,7 +271,15 @@ func (c checker) submitMany(ctx context.Context, n int, next func(i int) job) ([
 		limit <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-limit }()
-			id, err := c.submit(ctx, next(i))
+			var id ref
+			var err error
+			if c.outage {
+				var tries int
+				id, tries, err = c.keepTrying(ctx, next(i))
+				c.failed.Add(int64(tries - 1))
+			} else {
+				id, err = c.submit(ctx, next(i))
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -281,12 +306,9 @@ type (
 // should.
 func (c checker) submit(ctx context.Context, j job) (ref, error) {
 	for {
-		r, err := c.SubmitJob(ctx, &pb.SubmitJobRequest{
-			TenantId: j.tenant, Type: j.kind, Payload: []byte(j.payload), IdempotencyKey: j.key, Priority: j.priority,
-			Timeout: durationpb.New(5 * time.Minute), // slow jobs outlast the default
-		})
+		id, err := c.once(ctx, j)
 		if status.Code(err) != codes.ResourceExhausted {
-			return ref{j.tenant, r.GetJob().GetId()}, err
+			return id, err
 		}
 		c.refused.Add(1)
 		select {
@@ -297,10 +319,42 @@ func (c checker) submit(ctx context.Context, j job) (ref, error) {
 	}
 }
 
+func (c checker) once(ctx context.Context, j job) (ref, error) {
+	r, err := c.SubmitJob(ctx, &pb.SubmitJobRequest{
+		TenantId: j.tenant, Type: j.kind, Payload: []byte(j.payload), IdempotencyKey: j.key, Priority: j.priority,
+		Timeout: durationpb.New(5 * time.Minute), // slow jobs outlast the default
+	})
+	return ref{j.tenant, r.GetJob().GetId()}, err
+}
+
+// keepTrying repeats a failed submission until ctx ends. An error does not say
+// whether the job was stored; the same idempotency key makes a repeat safe.
+func (c checker) keepTrying(ctx context.Context, j job) (id ref, tries int, err error) {
+	for {
+		tries++
+		// A connection to a server that vanished may never answer.
+		callCtx, cancel := context.WithTimeout(ctx, tryFor)
+		id, err = c.once(callCtx, j)
+		cancel()
+		if err == nil {
+			return id, tries, nil
+		}
+		select {
+		case <-ctx.Done():
+			return ref{}, tries, err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // finish waits for a job to reach a final state.
 func (c checker) finish(ctx context.Context, id ref) (*pb.GetJobResponse, error) {
 	for {
 		got, err := c.GetJob(ctx, &pb.GetJobRequest{TenantId: id.tenant, JobId: id.id})
+		if err != nil && c.outage && status.Code(err) != codes.NotFound && ctx.Err() == nil {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("get job %s: %w", id.id, err)
 		}

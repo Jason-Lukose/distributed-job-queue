@@ -115,7 +115,7 @@ func (s *Store) QueueStats(ctx context.Context) (QueueStats, error) {
 				COALESCE(extract(epoch FROM greatest(now() - min(since) FILTER (WHERE NOT held), interval '0')), 0)::float8 AS oldest
 			FROM (SELECT run_at, COALESCE(hold_rank > '-infinity', false) AS held,
 					CASE hold_rank WHEN '-infinity' THEN updated_at ELSE run_at END AS since
-				FROM jobs WHERE status = 'queued') j) q`).
+				FROM jobs WHERE `+nextLook+` <= 'infinity') j) q`).
 		Scan(&q.Waiting, &q.Held, &q.Delayed, &oldest, &q.Running, &q.Outbox)
 	if err != nil {
 		return QueueStats{}, fmt.Errorf("measure queue: %w", err)

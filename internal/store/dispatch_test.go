@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func dispatch(t *testing.T, s *Store) int {
@@ -241,4 +243,88 @@ func TestDispatchersDoNotRepeatEachOther(t *testing.T) {
 	if got := outbox(t, s); len(got) != total {
 		t.Errorf("%d announcements for %d jobs", len(got), total)
 	}
+}
+
+// PostgreSQL may last have counted rows while the queue was empty. A backlog
+// must still not make each submission and claim read all of it: that would slow
+// the system down exactly when it is behind.
+func TestBacklogDoesNotSlowEachJob(t *testing.T) {
+	t.Parallel()
+	const backlog = 5000
+	s, rowsRead := countingStore(t)
+	addFinished(t, s, 2000)
+	exec(t, s.pool, `ANALYZE`)
+	addQueued(t, s, backlog)
+	ctx := context.Background()
+	for name, step := range map[string]func(){
+		"submit, claim, finish": func() {
+			job := submit(t, s, newJob())
+			got := claim(t, s, job.ID)
+			if len(got) != 1 {
+				t.Fatal("not claimed")
+			}
+			wantErr(t, s.Complete(ctx, job.ID, got[0].FencingToken), nil)
+		},
+		"reap":     func() { _, _, err := s.Reap(ctx, 10); wantErr(t, err, nil) },
+		"wake":     func() { wakeHeld(t, s) },
+		"dispatch": func() { dispatch(t, s) },
+	} {
+		if n := rowsRead(step); n > backlog/10 {
+			t.Errorf("%s read %d rows with %d jobs waiting", name, n, backlog)
+		}
+	}
+}
+
+// The metrics are read every few seconds and finished jobs are never deleted,
+// so their number must not matter.
+func TestFinishedJobsDoNotSlowMetrics(t *testing.T) {
+	t.Parallel()
+	s, rowsRead := countingStore(t)
+	addFinished(t, s, 20000)
+	addQueued(t, s, 50)
+	exec(t, s.pool, `ANALYZE`)
+	n := rowsRead(func() {
+		if q, err := s.QueueStats(context.Background()); err != nil || q.Waiting != 50 {
+			t.Errorf("queue = %+v, err %v", q, err)
+		}
+	})
+	if n > 1000 {
+		t.Errorf("read %d rows with 50 jobs waiting", n)
+	}
+}
+
+// countingStore also returns a function that says how many rows of the jobs
+// table, or entries of its indexes, a step reads.
+func countingStore(t *testing.T) (*Store, func(step func()) int64) {
+	t.Helper()
+	cfg := newStore(t).pool.Config()
+	cfg.MaxConns = 1 // each connection counts the rows it read
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	s := New(pool).WithLimits(Limits{MaxRunning: 48})
+	read := func() int64 {
+		exec(t, pool, `SELECT pg_stat_force_next_flush()`)
+		return column[int64](t, s, `SELECT (seq_tup_read + COALESCE(idx_tup_fetch, 0))::bigint + (SELECT COALESCE(sum(idx_tup_read), 0)::bigint
+			FROM pg_stat_user_indexes WHERE relname = 'jobs') FROM pg_stat_user_tables WHERE relname = 'jobs'`)[0]
+	}
+	return s, func(step func()) int64 {
+		before := read()
+		step()
+		return read() - before
+	}
+}
+
+func addFinished(t *testing.T, s *Store, n int) {
+	t.Helper()
+	exec(t, s.pool, `INSERT INTO jobs (tenant_id, type, payload, request_hash, priority, max_attempts, run_at, timeout_ms, status, finished_at)
+		SELECT 't' || i % 50, 'x', '', '', 2, 3, now(), 1000, 'succeeded', now() FROM generate_series(1, $1) i`, n)
+}
+
+func addQueued(t *testing.T, s *Store, n int) {
+	t.Helper()
+	exec(t, s.pool, `INSERT INTO jobs (tenant_id, type, payload, request_hash, priority, max_attempts, run_at, timeout_ms, dispatch_at)
+		SELECT 't' || i % 50, 'x', '', '', 2, 3, now(), 1000, now() + interval '1 hour' FROM generate_series(1, $1) i`, n)
 }

@@ -1,0 +1,27 @@
+date:      2026-12-25 22:39 UTC
+commit:    ba0d038
+hardware:  Apple M5 Pro; Docker 29.6.1 with 15 CPUs and 8320815104 bytes of memory
+command:   DISK_MS=3 WATCH=0 K6=0 ANALYZE=1 API_CONNS=20 scripts/bench.sh 1000 60s
+workers:   4 with 8 slots each
+
+row counts refreshed after the warm-up: true
+planned:        1000 a second for 1m0s
+accepted:       60000 of 60000 (999.9 a second)
+not accepted:   0; 0 more needed a second try
+latency ms:     p50 6.8, p95 8.8, p99 9.9, max 39.1
+  without the generator's own delay: p50 6.2, p99 9.1
+generator late: p99 1.5 ms, max 4.0 ms
+time to start:  p50 0.111 s, p99 0.213 s after acceptance
+backlog clear:  0.2 s after the last submission
+lost:           0 missing, 0 unfinished, 0 dead
+stored without a reply reaching the client: 0
+
+   from   accepted/s   finished/s   backlog at end   p99 ms
+     0s         1000          990              103      9.7
+    10s         1000          999              110      9.7
+    20s         1000          998              133     10.0
+    30s         1000         1003              104     10.0
+    40s         1000          998              120      9.8
+    50s         1000          998              140     13.7
+    60s            0           14                0      0.0
+PASS

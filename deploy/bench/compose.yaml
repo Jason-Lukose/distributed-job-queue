@@ -1,0 +1,16 @@
+# Added to compose.yaml during benchmarks.
+services:
+  postgres:
+    build: { context: deploy/bench, dockerfile: postgres.Dockerfile }
+    image: jobqueue-bench-postgres:local
+    environment:
+      LD_PRELOAD: /usr/local/lib/slowdisk.so
+      DISK_US: "${DISK_US:-0}"
+    # Keeps count of every statement.
+    command: [postgres, "-cshared_preload_libraries=${PG_PRELOAD-pg_stat_statements}"]
+  api:
+    environment: { DB_MAX_CONNS: "${API_CONNS:-20}" }
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [tools]
+    volumes: ["./deploy/bench/k6.js:/k6.js:ro", "./proto:/proto:ro"]

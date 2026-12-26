@@ -1,0 +1,5 @@
+scripts/k8s.sh smoke
+checksum       JOB_STATUS_SUCCEEDED after 1 attempt(s)
+flaky          JOB_STATUS_SUCCEEDED after 1 attempt(s)
+http_callback  JOB_STATUS_SUCCEEDED after 2 attempt(s)
+PASS

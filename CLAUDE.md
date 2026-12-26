@@ -7,10 +7,13 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: between 3 and 4: priorities (Q-16) and tenant limits (Q-17), built on 2026-12-25; waiting for Jason's approval to merge PR 6
-Done: Milestones 1 and 2, merged 2026-12-24; Milestone 3, merged 2026-12-25. Acceptance checks passed from fresh clones
-Next: merge once approved, then plan Milestone 4 (load tests). The design quiz for everything so far is still owed
+Milestone: 4, proof (load tests and F-1 to F-6); built 2026-12-25, waiting for Jason to approve the merge (PR 7)
+Done: Milestones 1 and 2, merged 2026-12-24; Milestone 3, then priorities (Q-16) and tenant limits (Q-17), merged 2026-12-25. Acceptance checks passed from fresh clones
+Next: the design quiz, still owed for everything so far; then approval of Milestone 5
 Known issues:
+- Workers finish about 1,200 to 1,600 small jobs a second; above that a backlog grows
+- Past about 2,700 submissions a second, calls time out and throughput collapses: the API has 20 database connections and does not refuse calls early
+- If the outbox fills suddenly, finding due jobs can take seconds until PostgreSQL counts its rows again (ADR 15)
 - How long jobs are held by a tenant's limit is not measured (ADR 14)
 - If one priority's topic cannot be written, the publisher stops for all three (ADR 13)
 - Jobs can wait behind a busy worker while another is idle (ADR 8), and removing a worker can restart a long job
@@ -22,12 +25,12 @@ Known issues:
 - Test: `make test` (needs Docker; always runs with `-race`)
 - Lint: `make lint`
 - Everything CI runs: `make verify`; it must pass before every commit
-- Failure check: `make failure-check` (five kinds of failure, three runs each; about eight minutes)
+- Failure check: `make failure-check` (F-1 to F-5 and three more, three runs each; about eight minutes)
 - Fairness check: `make fairness-check` (priorities and tenant limits; about a minute)
 - Kubernetes: `make k8s-up`, `make k8s-smoke`, `make k8s-open` (dashboard and traces), `make k8s-down`
-- Kubernetes checks: `make k8s-scale-check`, `make k8s-alert-check`, `make k8s-upgrade-check` (two to five minutes each; one at a time)
+- Kubernetes checks: `make k8s-scale-check`, `make k8s-alert-check`, `make k8s-upgrade-check` (F-6, from the previous release) (two to five minutes each; one at a time)
 - After editing `.proto` files: `make generate`
-- Benchmark: Milestone 4
+- Benchmark: `make bench RATE=1000 FOR=60s`; keep the machine quiet, and run nothing else at the same time
 - Tear down: `make down` (also deletes local data)
 
 ## Architecture
@@ -54,6 +57,7 @@ Where things live:
 - `internal/queue`: all Kafka code; `internal/publisher`: outbox to Kafka; `internal/scheduler`: leader election, reaping, due jobs
 - `internal/handlers`: `checksum`, `http_callback`, `flaky`
 - `internal/testdb`, `internal/testkafka`: a fresh database or topic for each test
+- `internal/loadgen`: fixed-schedule load generator; `cmd/check/bench.go`, `scripts/bench.sh`, and `deploy/bench` (simulated slow disk) use it
 - `internal/ops`: `/metrics` and `/healthz`; `internal/tracing`: spans; metrics are defined in `internal/store/metrics.go` and `internal/scheduler/metrics.go`
 - `deploy/chart/jobqueue`: Helm chart, dashboard, and alerts; `deploy/local`: local PostgreSQL, Kafka, and add-on settings; `deploy/monitoring`: alert tests
 - `migrations/`, `compose.yaml`, `Dockerfile`, `scripts/failure-check.sh`, `scripts/k8s.sh`, `scripts/k8s-check.sh`
@@ -97,15 +101,19 @@ Where things live:
 12. [Health checks](docs/adr/0012-health-checks.md): no restart because PostgreSQL or Kafka is down
 13. [Priorities share the workers](docs/adr/0013-priorities.md): 6 to 3 to 1, one Kafka topic each
 14. [Tenant limits](docs/adr/0014-tenant-limits.md): jobs over the limit are held in PostgreSQL
+15. [An index that only the scheduler can use](docs/adr/0015-index-for-the-scheduler-only.md)
 
 ## Measured results
 
-Never write an estimate here. No performance figures yet.
+Never write an estimate here. Speed was measured on a laptop with a simulated slow disk.
 
 | Metric | Value | Date | Raw output |
 |---|---|---|---|
+| Submissions a second for 10 minutes, all accepted and finished (median of 3 runs) | 1,000 | 2026-12-25 | [output](docs/results/2026-12-25-m4-load.md) |
+| p99 submission latency at that rate (median of 3 runs) | 9.8 ms | 2026-12-25 | [output](docs/results/2026-12-25-m4-load.md) |
 | Accepted jobs lost when the only worker is killed (3 runs of 300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m1-crash-check.md) |
 | Accepted jobs lost across 15 failure checks: workers, Kafka, Kafka's data, lead scheduler, publisher (6,300 jobs) | 0 | 2026-12-24 | [output](docs/results/2026-12-24-m2-failure-check.md) |
 | Accepted jobs lost while every pod was replaced and a node drained (3,000 jobs, one run) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-m3-kubernetes.md) |
 | Accepted jobs lost when the 15 failure checks were repeated after Milestone 3 (6,300 jobs) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-m3-kubernetes.md) |
 | Accepted jobs lost when the 15 failure checks were repeated with priorities and tenant limits (6,300 jobs) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-priorities-and-limits.md) |
+| Accepted jobs lost in the final failure tests: F-1 to F-6 and three more, 27 runs (40,800 jobs) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-m4-failures.md) |

@@ -1,0 +1,2 @@
+sessions opened so far: 117
+sessions opened 15 s later: 9510
