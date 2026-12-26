@@ -78,7 +78,13 @@ make k8s-up
 make k8s-smoke
 ```
 
-`make k8s-open` shows the dashboard, Prometheus, Alertmanager, and traces on this machine. `make k8s-down` deletes the cluster.
+On Kubernetes, as everywhere, each call needs TLS and an API key. [cert-manager](https://cert-manager.io) makes the certificates for the API, PostgreSQL, and Kafka, and network rules limit who can connect to them. Make a key, which is printed once:
+
+```bash
+make k8s-key TENANT=demo
+```
+
+`make k8s-open` shows the status page at http://localhost:8081, where you sign in with that key, and the dashboard, Prometheus, Alertmanager, and traces. `make k8s-down` deletes the cluster.
 
 ![Dashboard during a burst of jobs](docs/images/dashboard.png)
 
@@ -86,9 +92,12 @@ make k8s-smoke
 |---|---|
 | `make k8s-scale-check` | A burst of jobs adds workers, running jobs keep them, and then the number falls back. No job loses an attempt. |
 | `make k8s-alert-check` | With the workers stopped, and after a job dies, the right alerts reach Alertmanager. |
+| `make k8s-network-check` | A pod that should not reach PostgreSQL, Kafka, the metrics, or the status page cannot, and the pods that should can. |
 | `make k8s-upgrade-check` | The previous release is upgraded to this one, with its database migrations, and a node is drained, all while jobs arrive. No job is lost. |
 
-The Helm chart is in [deploy/chart/jobqueue](deploy/chart/jobqueue). It does not include PostgreSQL or Kafka; [deploy/local](deploy/local) has simple single copies for this cluster only.
+The Helm chart is in [deploy/chart/jobqueue](deploy/chart/jobqueue). It does not include PostgreSQL, Kafka, or certificates; [deploy/local](deploy/local) has simple single copies for this cluster only. To use your own certificates, create the Secrets named in [values.yaml](deploy/chart/jobqueue/values.yaml).
+
+A cluster made by the version without login cannot simply be updated with `make k8s-up`: its old pods fail as soon as PostgreSQL and Kafka require TLS. Delete it with `make k8s-down` first. To upgrade without that, follow the steps that `make k8s-upgrade-check` runs in [scripts/k8s-check.sh](scripts/k8s-check.sh): accept old and new connections, upgrade with `api.insecurePort=50051`, move every client to TLS and a key, then turn all of that off. PostgreSQL and Kafka restart once during the first step, so calls fail for a short while and clients must repeat them with the same idempotency key.
 
 ## How it works
 

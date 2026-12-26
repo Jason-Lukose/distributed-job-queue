@@ -45,6 +45,7 @@ Each requirement and the check that proves it. `make verify` runs every Go test 
 | F-4 | A worker frozen past its lease has its late work refused | `make failure-check` (`pause`); `store: TestFencingRejectsWorkerAfterReclaim` |
 | F-5 | Every Kafka message arrives twice; each job has one recorded completion | `make failure-check` (`duplicates`); `worker: TestDuplicateMessageRunsOnce` |
 | F-6 | A new version is deployed under load, from the previous release | `make k8s-upgrade-check` |
+| Q-30 | On Kubernetes: TLS everywhere, and network rules in front of PostgreSQL, Kafka, and our pods | `make k8s-smoke`; `make k8s-network-check`; `make k8s-upgrade-check` shows that the old, unencrypted ways in are refused afterwards |
 | Backlog | A long queue does not slow each submission or claim ([why](adr/0015-index-for-the-scheduler-only.md)) | `store: TestBacklogDoesNotSlowEachJob`; `make bench RATE=6000 FOR=30s` |
 | Load generator | A slow server cannot hide by slowing the load down | `loadgen: TestSlowServerDoesNotSlowTheSchedule` |
 | G-02 | One documented command from a clean clone | Manual: clone, `make up`, `make smoke`, `make key`, sign in at http://localhost:8081; also `make setup`, `make k8s-up`, `make k8s-smoke` |
