@@ -1,0 +1,138 @@
+commit: cf8d499
+=== exit 0 make setup
+=== exit 0 make k8s-up
+=== 00:11:39 make k8s-upgrade-check FROM=a0a1dfb
+scripts/k8s-check.sh upgrade
+== building a0a1dfb
+== going back to a0a1dfb
+== PostgreSQL and Kafka: also accept connections without TLS
+both doors open after 8 s
+== upgrading to this version
+upgraded after 15 s; schema version 7 to 8
+== draining jobqueue-worker
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-6vv7k, kube-system/kube-proxy-4jjn6
+pod/jobqueue-scheduler-7b5d786fdc-sd2ph evicted
+pod/jobqueue-publisher-596d97c965-hxgb8 evicted
+pod/jobqueue-api-56876f549-bsfpt evicted
+pod/jobqueue-worker-548bf7d5d6-v77hs evicted
+pod/jobqueue-api-5f8bc5f567-z8sbc evicted
+pod/jobqueue-worker-6b85bfc794-j2s84 evicted
+drained after 35 s
+accepted:              6000
+calls that failed:     34
+succeeded:             5999
+dead:                  1
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        16
+callbacks:             2000 succeeded, 0 never arrived, 0 repeated
+PASS
+leases expired among attempts started after that: 0
+== shutting the old doors, under load from a client with TLS and a key
+accepted:              1500
+succeeded:             1500
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             500 succeeded, 0 never arrived, 0 repeated
+PASS
+== proving that only TLS and a key are accepted now
+old client, port 50051: FAIL: submit checksum: rpc error: code = DeadlineExceeded desc = context deadline exceeded while waiting for connections to become ready
+old client, port 50052: FAIL: submit checksum: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = "error reading server preface: EOF"
+PostgreSQL without TLS: no pg_hba.conf entry for host "127.0.0.1", user "jobqueue", database "jobqueue", no encryption
+network sessions to PostgreSQL without TLS: 0
+Kafka without TLS: nothing listens on port 9092
+checksum       JOB_STATUS_SUCCEEDED after 1 attempt(s)
+flaky          JOB_STATUS_SUCCEEDED after 1 attempt(s)
+http_callback  JOB_STATUS_SUCCEEDED after 2 attempt(s)
+PASS
+PASS: upgraded from a0a1dfb and drained a node while jobs arrived
+=== exit 0 make k8s-upgrade-check FROM=a0a1dfb
+=== 00:19:04 make k8s-upgrade-check FROM=a0a1dfb
+scripts/k8s-check.sh upgrade
+== building a0a1dfb
+== going back to a0a1dfb
+== PostgreSQL and Kafka: also accept connections without TLS
+both doors open after 6 s
+== upgrading to this version
+upgraded after 12 s; schema version 7 to 8
+== draining jobqueue-worker
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-6vv7k, kube-system/kube-proxy-4jjn6
+pod/jobqueue-publisher-5cbb85568c-gp6xl evicted
+pod/jobqueue-web-7b8dfffcd4-pzfgl evicted
+pod/jobqueue-scheduler-7b5d786fdc-4pgnf evicted
+pod/jobqueue-publisher-596d97c965-8lqpv evicted
+pod/jobqueue-api-56876f549-tjhfs evicted
+pod/jobqueue-worker-548bf7d5d6-brv9h evicted
+pod/jobqueue-api-5f8bc5f567-tsjnj evicted
+pod/jobqueue-worker-6b85bfc794-hv96d evicted
+drained after 33 s
+accepted:              6000
+calls that failed:     34
+succeeded:             6000
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        9
+callbacks:             2000 succeeded, 0 never arrived, 0 repeated
+PASS
+leases expired among attempts started after that: 0
+== shutting the old doors, under load from a client with TLS and a key
+accepted:              1500
+succeeded:             1500
+dead:                  0
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             500 succeeded, 0 never arrived, 0 repeated
+PASS
+== proving that only TLS and a key are accepted now
+old client, port 50051: FAIL: submit checksum: rpc error: code = DeadlineExceeded desc = context deadline exceeded while waiting for connections to become ready
+old client, port 50052: FAIL: submit checksum: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = "error reading server preface: EOF"
+PostgreSQL without TLS: no pg_hba.conf entry for host "127.0.0.1", user "jobqueue", database "jobqueue", no encryption
+network sessions to PostgreSQL without TLS: 0
+Kafka without TLS: nothing listens on port 9092
+checksum       JOB_STATUS_SUCCEEDED after 1 attempt(s)
+flaky          JOB_STATUS_SUCCEEDED after 1 attempt(s)
+http_callback  JOB_STATUS_SUCCEEDED after 2 attempt(s)
+PASS
+PASS: upgraded from a0a1dfb and drained a node while jobs arrived
+=== exit 0 make k8s-upgrade-check FROM=a0a1dfb
+=== 00:26:46 make k8s-upgrade-check
+scripts/k8s-check.sh upgrade
+== building 363f62f
+== going back to 363f62f
+== upgrading to this version
+upgraded after 9 s; schema version 8 to 8
+== draining jobqueue-worker
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-6vv7k, kube-system/kube-proxy-4jjn6
+pod/jobqueue-worker-77f88f99d4-kzr4l evicted
+pod/jobqueue-web-7b8dfffcd4-sl8cr evicted
+pod/jobqueue-scheduler-7b5d786fdc-nv5sk evicted
+pod/jobqueue-publisher-596d97c965-xk5xk evicted
+pod/jobqueue-worker-548bf7d5d6-66lgs evicted
+pod/jobqueue-api-65db46d794-26tqg evicted
+pod/jobqueue-api-6f5d6b94dd-lrss5 evicted
+drained after 18 s
+accepted:              6000
+succeeded:             5998
+dead:                  2
+wrongly dead:          0
+missing:               0
+unfinished:            0
+leases expired:        0
+callbacks:             2000 succeeded, 0 never arrived, 0 repeated
+PASS
+leases expired among attempts started after that: 0
+PASS: upgraded from 363f62f and drained a node while jobs arrived
+=== exit 0 make k8s-upgrade-check
+=== 00:31:38 make k8s-down
+scripts/k8s.sh down
+Deleting cluster "jobqueue" ...
+Deleted nodes: ["jobqueue-worker2" "jobqueue-control-plane" "jobqueue-worker"]
+=== exit 0 make k8s-down

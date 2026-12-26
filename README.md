@@ -19,7 +19,7 @@ On one laptop, with disk flushes slowed to about 4 ms to stand in for a real dis
 | Does it keep up with 1,000 submissions a second for 10 minutes? | Yes, in three runs of 600,000 jobs. The median p99 latency was [13.8 ms](docs/results/2026-12-25-m5-login-and-tls.md#speed) |
 | Where does it stop keeping up? | Workers finish about 1,200 to 1,600 small jobs a second. Submissions stay fast up to about 2,500 a second and [collapse at 4,000](docs/results/2026-12-25-m4-load.md#what-limits-it-now) |
 | What do login and TLS cost? | Nothing that could be measured at that rate, in [three pairs of runs](docs/results/2026-12-25-m5-login-and-tls.md#speed) with and without them |
-| Are accepted jobs lost when parts fail? | None, in [25 failure tests](docs/results/2026-12-25-m5-login-and-tls.md#failure-tests) |
+| Are accepted jobs lost when parts fail? | None, in [28 failure tests](docs/results/2026-12-25-m5-login-and-tls.md#failure-tests) |
 
 ## Quick start
 

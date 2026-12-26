@@ -132,4 +132,4 @@ Never write an estimate here. Speed was measured on a laptop with a simulated sl
 | Accepted jobs lost in the final failure tests: F-1 to F-6 and three more, 27 runs (40,800 jobs) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-m4-failures.md) |
 | p99 submission latency with login and TLS, 1,000 a second for 10 minutes (median of 3 runs: 10.7, 13.8, 19.8) | 13.8 ms | 2026-12-25 | [output](docs/results/2026-12-25-m5-login-and-tls.md) |
 | p99 with and without login and TLS, run in turn (median of 3 pairs, 5 minutes each) | 10.3 and 10.5 ms | 2026-12-25 | [output](docs/results/2026-12-25-m5-login-and-tls.md) |
-| Accepted jobs lost in the failure tests with login and TLS, 25 runs (39,300 jobs) | 0 | 2026-12-25 | [output](docs/results/2026-12-25-m5-login-and-tls.md) |
+| Accepted jobs lost in the failure tests with login and TLS, 28 runs (60,300 jobs) | 0 | 2026-12-26 | [output](docs/results/2026-12-25-m5-login-and-tls.md) |
