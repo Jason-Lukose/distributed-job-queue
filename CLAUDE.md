@@ -7,9 +7,9 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 4, proof (load tests and F-1 to F-6); built 2026-12-25, waiting for Jason to approve the merge (PR 7)
-Done: Milestones 1 and 2, merged 2026-12-24; Milestone 3, then priorities (Q-16) and tenant limits (Q-17), merged 2026-12-25. Acceptance checks passed from fresh clones
-Next: the design quiz, still owed for everything so far; then approval of Milestone 5
+Milestone: 5, login, TLS, and a short cloud demo; the plan is waiting for Jason's approval. No code and no spending until then
+Done: Milestones 1 and 2, merged 2026-12-24; Milestone 3, priorities (Q-16), tenant limits (Q-17), and Milestone 4, merged 2026-12-25. Acceptance checks passed from fresh clones
+Next: approval of PLAN.md. The design quiz is still owed for everything so far
 Known issues:
 - Workers finish about 1,200 to 1,600 small jobs a second; above that a backlog grows
 - Past about 2,700 submissions a second, calls time out and throughput collapses: the API has 20 database connections and does not refuse calls early
