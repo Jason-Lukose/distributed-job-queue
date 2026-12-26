@@ -186,7 +186,7 @@ shut_old_doors() { # <helm arguments of the new release>...
   # which takes the kubelet up to a minute or so.
   local i
   for i in $(seq 1 90); do
-    kc exec statefulset/postgres -- grep -q '^ *host ' /etc/jobqueue/hba/pg_hba.conf || break
+    kc exec statefulset/postgres -- sh -c '! grep -q "^ *host " /etc/jobqueue/hba/pg_hba.conf' 2>/dev/null && break
     sleep 2
   done
   [[ $i -lt 90 ]] || die "PostgreSQL's new rules did not arrive"
@@ -212,7 +212,7 @@ prove_doors_shut() { # <old manifest> <old image>
   local refusal plain
   # shellcheck disable=SC2016 # expanded inside the pod
   refusal="$(kc exec statefulset/postgres -- sh -c \
-    'PGPASSWORD="$POSTGRES_PASSWORD" psql "host=127.0.0.1 user=jobqueue dbname=jobqueue sslmode=disable" -c "SELECT 1" 2>&1' || true)"
+    'PGPASSWORD="$POSTGRES_PASSWORD" psql "host=127.0.0.1 user=jobqueue dbname=jobqueue sslmode=disable" -c "SELECT 1" 2>&1' 2>/dev/null || true)"
   echo "PostgreSQL without TLS: ${refusal##*FATAL:  }"
   [[ "$refusal" == *"no encryption"* ]] || die "PostgreSQL did not refuse a connection without TLS"
   plain="$(echo "SELECT count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid)
@@ -268,12 +268,14 @@ upgrade() {
   old_schema="$(schema)"
 
   # An old client sends the load, as real ones would during an upgrade. Without
-  # login, PostgreSQL has to restart, so calls fail for a while and are repeated.
-  [[ -n "$login" ]] || load_flags=(-outage)
+  # login, PostgreSQL has to restart, so calls fail for a while and are repeated,
+  # and a result that could not be recorded in time costs a lease: that job runs
+  # again. Otherwise no lease may expire.
+  if [[ -n "$login" ]]; then load_flags=(-graceful); else load_flags=(-outage); fi
   started=$SECONDS
   before="$(pods)"
   run_job "$release_dir/deploy/local/check.yaml" check "jobqueue-check:$old" \
-    load -n 6000 -over 240s -wait 12m -graceful ${load_flags[@]+"${load_flags[@]}"}
+    load -n 6000 -over 240s -wait 12m "${load_flags[@]}"
   wait_for_running_jobs
 
   local new=(--reset-values -f deploy/local/values.yaml ${extra[@]+"${extra[@]}"} "${new_tags[@]}"
@@ -286,6 +288,8 @@ upgrade() {
     tags+=(--set api.insecurePort=50051)
     echo "both doors open after $((SECONDS - started)) s"
   fi
+  local restarted
+  restarted="$(echo "SELECT clock_timestamp()" | sql)"
   say "upgrading to this version"
   helm_ upgrade jobqueue "$CHART" "${tags[@]}" >/dev/null
   echo "upgraded after $((SECONDS - started)) s; schema version $old_schema to $(schema)"
@@ -299,6 +303,11 @@ upgrade() {
   [[ "$stayed" == 0 ]] || die "$stayed old pods are still running"
   [[ -z "$(check_state)" ]] || die "the load ended before the drain did, so this run proves nothing"
   finish_check
+  # Workers replaced by the rollout and the drain must have stopped cleanly.
+  local expired
+  expired="$(echo "SELECT count(*) FROM job_attempts WHERE outcome = 'lease_expired' AND started_at > '$restarted'" | sql)"
+  echo "leases expired among attempts started after that: $expired"
+  [[ "$expired" == 0 ]] || die "a worker did not stop cleanly"
 
   if [[ -z "$login" ]]; then
     shut_old_doors "${new[@]}"

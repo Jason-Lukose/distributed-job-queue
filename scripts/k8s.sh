@@ -130,7 +130,7 @@ certificates() {
   # The node pulls these small images itself: Docker cannot export their
   # platform for `kind load`.
   helm_ upgrade --install cert-manager "${CERT_MANAGER[@]}" -n cert-manager --create-namespace \
-    --wait=watcher --timeout 4m >"$tmp/cert-manager.log" 2>&1 ||
+    --wait=watcher --timeout 8m >"$tmp/cert-manager.log" 2>&1 ||
     { cat "$tmp/cert-manager.log"; die "cert-manager did not install"; }
   kc apply -f deploy/local/certs.yaml
   kc wait --for=condition=Ready certificate --all --timeout=120s
