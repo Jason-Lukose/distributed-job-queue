@@ -92,6 +92,28 @@ up: ## Build and start the whole system (needs only Docker)
 smoke: ## Run one job of each type through the running system
 	docker compose run --build --rm check smoke
 
+# API keys. These need the system to be running.
+TOOL = docker compose --progress quiet run --build --rm --no-deps -T
+
+.PHONY: key
+key: ## Make an API key: make key TENANT=demo
+	@echo 'Sign in at http://localhost:$(or $(WEB_PORT),8081) with this key. gRPC clients send it as metadata "authorization: Bearer <key>".'
+	@$(TOOL) keys create '$(or $(TENANT),demo)'
+
+.PHONY: keys
+keys: ## List API keys, never the keys themselves (TENANT=demo for one tenant)
+	@$(TOOL) keys list $(if $(TENANT),'$(TENANT)')
+
+.PHONY: revoke
+revoke: ## End an API key within 30 seconds: make revoke ID=... (from make keys)
+	@test -n '$(ID)' || { echo 'use: make revoke ID=<id from make keys>'; exit 2; }
+	@$(TOOL) keys revoke '$(ID)'
+
+.PHONY: demo
+demo: ## Submit some jobs and one dead job for tenant demo, to look at
+	$(TOOL) check load -n 60 -tenant demo
+	$(TOOL) check dead -n 1 -tenant demo
+
 .PHONY: down
 down: ## Stop the system and delete its local data
 	docker compose --profile tools down --volumes
