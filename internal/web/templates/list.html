@@ -1,0 +1,28 @@
+{{define "content"}}
+<h1>Jobs</h1>
+<nav aria-label="Filter by status">
+{{range .Filters}}<a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>
+{{end}}</nav>
+{{if .Jobs}}
+<div class="scroll" role="region" aria-label="Jobs" tabindex="0">
+<table>
+<caption>Newest first. Reload the page to see changes.</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Type</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Attempts used / max</th><th scope="col">Created</th><th scope="col">Last error</th></tr></thead>
+<tbody>
+{{range .Jobs}}<tr>
+<td><a class="id" href="/jobs/{{.Id}}">{{.Id}}</a></td>
+<td>{{.Type}}</td>
+<td>{{priority .Priority}}</td>
+<td><span class="status {{status .Status}}">{{status .Status}}</span></td>
+<td>{{.AttemptCount}} / {{.MaxAttempts}}</td>
+<td>{{when .CreatedAt}}</td>
+<td class="error">{{short .LastError}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+{{else}}
+<p>No jobs to show. Jobs appear here once they are submitted to the API with this tenant's key{{if .First}} (this page is past the last one){{end}}.</p>
+{{end}}
+<p class="pages">{{with .First}}<a href="{{.}}">First page</a> {{end}}{{with .Next}}<a href="{{.}}" rel="next">Next page</a>{{end}}</p>
+{{end}}

@@ -1,0 +1,24 @@
+diff --git a/cmd/check/bench.go b/cmd/check/bench.go
+index 3c8199e..cb4c48b 100644
+--- a/cmd/check/bench.go
++++ b/cmd/check/bench.go
+@@ -153,6 +153,19 @@ func (r *benchResult) print(rate int, length time.Duration) {
+ 		ms(loadgen.Percentile(r.samples, 99, loadgen.Took)), ms(loadgen.Percentile(r.samples, 100, loadgen.Took)))
+ 	fmt.Printf("  without the generator's own delay: p50 %.1f, p99 %.1f\n",
+ 		ms(loadgen.Percentile(r.samples, 50, loadgen.Served)), ms(loadgen.Percentile(r.samples, 99, loadgen.Served)))
++	slow, worst := map[int]int{}, map[int]float64{}
++	for _, x := range r.samples {
++		if ms(x.Took) > 30 {
++			b := int(x.Due.Milliseconds() / 100)
++			slow[b]++
++			worst[b] = max(worst[b], ms(x.Took))
++		}
++	}
++	for b := 0; b < 100000; b++ {
++		if slow[b] > 5 {
++			fmt.Printf("SLOW at %.1f s: %d calls, worst %.0f ms\n", float64(b)/10, slow[b], worst[b])
++		}
++	}
+ 	fmt.Printf("generator late: p99 %.1f ms, max %.1f ms\n",
+ 		ms(loadgen.Percentile(r.samples, 99, loadgen.Late)), ms(loadgen.Percentile(r.samples, 100, loadgen.Late)))
+ 	fmt.Printf("time to start:  p50 %.3f s, p99 %.3f s after acceptance\n", r.waitP50, r.waitP99)

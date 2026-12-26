@@ -2,8 +2,19 @@ Job queue installed in namespace {{ .Release.Namespace }}.
 
   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "jobqueue.fullname" . }}-api {{ .Values.api.port }}
+{{- if .Values.web.enabled }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "jobqueue.fullname" . }}-web {{ .Values.web.port }}
+{{- end }}
 
-The API has no authentication or TLS yet. Do not expose it outside the cluster.
+Every call needs TLS and an API key. The `keys` image makes keys; it needs the
+same PG* settings as the services. Do not expose the API or the status page
+outside the cluster without deciding who may reach them.
+{{- if .Values.api.insecurePort }}
+
+WARNING: api.insecurePort is on. Port {{ .Values.api.insecurePort }} has no TLS and no login, so anyone
+who can reach it can read, create, and cancel the jobs of every tenant. Once every
+client uses TLS and a key, upgrade again with api.insecurePort=0.
+{{- end }}
 
 Undo the last upgrade: helm -n {{ .Release.Namespace }} rollback {{ .Release.Name }}
 (database migrations are not reversed).

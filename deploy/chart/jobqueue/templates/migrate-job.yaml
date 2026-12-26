@@ -1,7 +1,8 @@
 {{- $ctx := dict "root" $ "name" "migrate" }}
+{{- $files := dict "root" $ "db" true "tls" .Values.kafka.tlsSecret "keys" (list "ca.crt" "tls.crt" "tls.key") }}
 # Runs before each install and upgrade, while the old pods are still serving, so
 # every migration must also work with the previous version. It uses only values
-# and the existing Secret, because nothing else in the chart exists yet.
+# and Secrets made beforehand, because nothing else in the chart exists yet.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -40,3 +41,7 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.migrate.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "jobqueue.volumeMounts" $files | trim | nindent 12 }}
+      volumes:
+        {{- include "jobqueue.volumes" $files | trim | nindent 8 }}

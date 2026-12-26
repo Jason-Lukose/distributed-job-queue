@@ -40,3 +40,16 @@ ENTRYPOINT ["/app"]
 FROM base AS check
 COPY --from=build /out/check /app
 ENTRYPOINT ["/app"]
+
+FROM base AS keys
+COPY --from=build /out/keys /app
+ENTRYPOINT ["/app"]
+
+FROM base AS web
+COPY --from=build /out/web /app
+ENTRYPOINT ["/app"]
+
+# Runs as root to give each certificate to the user that needs it, then exits.
+FROM gcr.io/distroless/static-debian13 AS certs
+COPY --from=build /out/certs /app
+ENTRYPOINT ["/app"]

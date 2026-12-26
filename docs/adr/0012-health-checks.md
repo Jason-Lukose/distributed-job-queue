@@ -21,5 +21,7 @@ Option 1 would restart every pod during a PostgreSQL outage. That fixes nothing,
 
 A worker is judged only by its process. It already limits each step: jobs have timeouts, and a job whose lease is lost is stopped. A full worker that waits an hour for its jobs is healthy.
 
+**Update, 2026-12-25:** the API now serves gRPC over TLS, which Kubernetes cannot probe. Its probes are HTTP on the metrics port, like the others: liveness `/healthz` (the process answers) and readiness `/readyz` (PostgreSQL answers). The downside: a gRPC server that hangs while the process still answers is no longer restarted.
+
 ## Downside accepted
 A worker with a hung claim loop would not be restarted. Its jobs would be requeued by the scheduler or go to other workers, and the alert on the oldest waiting job would fire.

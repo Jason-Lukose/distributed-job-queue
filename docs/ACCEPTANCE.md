@@ -1,4 +1,4 @@
-# Acceptance: Milestones 1 to 4
+# Acceptance: Milestones 1 to 5
 
 Each requirement and the check that proves it. `make verify` runs every Go test with the race detector. Requirements from later milestones are added when they are built.
 
@@ -31,20 +31,23 @@ Each requirement and the check that proves it. `make verify` runs every Go test 
 | Q-19 | `checksum` handler | `handlers: TestChecksum`; `make smoke` |
 | Q-20 | `http_callback` to an allowlisted server, with a key | `handlers: TestHTTPCallback*`; `make smoke` |
 | Q-21 | `flaky` handler with a configurable rate | `handlers: TestFlaky`; `make smoke` |
+| Q-22 | A status page lists jobs, shows attempts, and replays dead ones | `web: TestSignIn`, `TestPages`, `TestReplay`, `TestErrors`; `make tls-check` signs in to the running page |
 | Q-23 | Separate non-root containers | `Dockerfile`; `make k8s-lint` rejects a pod that may run as root |
 | Q-24 | One Helm chart: probes, resource requests, disruption budgets, safe upgrades | `make k8s-lint` checks every pod against [a policy](../deploy/policy); `publisher: TestHealth`; `scheduler: TestHealth`; `make k8s-upgrade-check`; CI job `kubernetes` |
 | Q-25 | Workers scale on Kafka lag plus running jobs ([why](adr/0010-autoscaling-signal.md)) | `make k8s-scale-check`; `queue: TestFailedCommitIsRetried`; `store: TestScalerLoginSeesOnlyStatus` |
 | Q-26 | Metrics and a dashboard | `store: TestEveryRequiredMetricIsExported`; `scheduler: TestOnlyLeaderReportsQueue`; `api: TestRequestsAreTimed`; `make k8s-open` |
 | Q-27 | One trace from the API to the handler | `tracing: TestOneTraceFromSubmitToHandler` |
 | Q-28 | Alerts for old waiting jobs and dead jobs | `make alerts`; `make k8s-alert-check` |
+| Q-30 | An API key for every call, one tenant for each key, and TLS to the API, PostgreSQL, and Kafka | `api: TestCallsNeedAValidKey`, `TestAKeyWorksForItsOwnTenantOnly`, `TestRevokedKeysAreForgottenInTime`, `TestKeysAreNeverWrittenDown`, `TestOnlyTLSIsAccepted`; `make tls-check` |
 | F-1 | Half of the workers are killed; their jobs run again within two leases (60 s) | `make failure-check` (`workers`) |
 | F-2 | Kafka is down for 60 seconds; submissions continue and the backlog clears | `make failure-check` (`kafka`) |
 | F-3 | PostgreSQL is killed and restarted; calls fail, and none falsely succeeds | `make failure-check` (`postgres`); `api: TestDatabaseOutageIsNeverFalseSuccess` |
 | F-4 | A worker frozen past its lease has its late work refused | `make failure-check` (`pause`); `store: TestFencingRejectsWorkerAfterReclaim` |
 | F-5 | Every Kafka message arrives twice; each job has one recorded completion | `make failure-check` (`duplicates`); `worker: TestDuplicateMessageRunsOnce` |
 | F-6 | A new version is deployed under load, from the previous release | `make k8s-upgrade-check` |
+| Q-30 | On Kubernetes: TLS everywhere, and network rules in front of PostgreSQL, Kafka, and our pods | `make k8s-smoke`; `make k8s-network-check`; `make k8s-upgrade-check` shows that the old, unencrypted ways in are refused afterwards |
 | Backlog | A long queue does not slow each submission or claim ([why](adr/0015-index-for-the-scheduler-only.md)) | `store: TestBacklogDoesNotSlowEachJob`; `make bench RATE=6000 FOR=30s` |
 | Load generator | A slow server cannot hide by slowing the load down | `loadgen: TestSlowServerDoesNotSlowTheSchedule` |
-| G-02 | One documented command from a clean clone | Manual: clone, `make up`, `make smoke`; also `make setup`, `make k8s-up`, `make k8s-smoke` |
+| G-02 | One documented command from a clean clone | Manual: clone, `make up`, `make smoke`, `make key`, sign in at http://localhost:8081; also `make setup`, `make k8s-up`, `make k8s-smoke` |
 | G-03 | CI on every pull request | `.github/workflows/ci.yml`; [a badly formatted pull request fails](https://github.com/Jason-Lukose/distributed-job-queue/pull/2) |
 | G-05 | No secrets in Git | `make secrets`, also run in CI |

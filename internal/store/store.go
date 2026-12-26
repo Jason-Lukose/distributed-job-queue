@@ -307,6 +307,11 @@ func (s *Store) List(ctx context.Context, tenantID string, status Status, before
 // Cancel moves a queued or running job to cancelled. That removes any lease,
 // so the worker's later result is rejected. Cancelling twice is harmless.
 func (s *Store) Cancel(ctx context.Context, tenantID, id string) (Job, error) {
+	// First, so that nobody can lock another tenant's job. A job's tenant never
+	// changes.
+	if _, err := s.Get(ctx, tenantID, id); err != nil {
+		return Job{}, err
+	}
 	job, err := lockThenQuery(ctx, s, scanJob, id, `
 		WITH cancelled AS (
 			UPDATE jobs SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL,

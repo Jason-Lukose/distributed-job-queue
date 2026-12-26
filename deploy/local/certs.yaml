@@ -1,0 +1,86 @@
+# The local certificate authority, and a certificate for each end of each
+# connection. cert-manager keeps them in Secrets and renews them.
+#
+# The chart does not make certificates: it reads Secrets that exist before it is
+# installed, as it does the database password, because its migration runs first.
+# To bring your own, create Secrets with these names and keys, or name others in
+# the chart's values.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: jobqueue-ca
+spec:
+  isCA: true
+  commonName: jobqueue local CA
+  secretName: jobqueue-ca
+  duration: 87600h # ten years: replacing a CA needs care, and this one is local
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: selfsigned, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: jobqueue-ca
+spec:
+  ca: {secretName: jobqueue-ca}
+---
+# PostgreSQL and Kafka read their certificates when they start, so a renewed one
+# waits for their next reload or restart. Hence a whole year.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: jobqueue-postgres-tls
+spec:
+  secretName: jobqueue-postgres-tls
+  dnsNames: [postgres, postgres.jobqueue.svc, postgres.jobqueue.svc.cluster.local]
+  usages: [digital signature, server auth]
+  duration: 8760h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {name: jobqueue-ca, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: jobqueue-kafka-tls
+spec:
+  secretName: jobqueue-kafka-tls
+  dnsNames: [kafka, kafka.jobqueue.svc, kafka.jobqueue.svc.cluster.local]
+  # A broker is also a client, of itself.
+  usages: [digital signature, server auth, client auth]
+  duration: 8760h
+  # Java reads only PKCS #8 keys, and Kafka wants key and certificate in one file.
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  additionalOutputFormats: [{type: CombinedPEM}]
+  issuerRef: {name: jobqueue-ca, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: jobqueue-api-tls
+spec:
+  secretName: jobqueue-api-tls
+  dnsNames: [jobqueue-api, jobqueue-api.jobqueue, jobqueue-api.jobqueue.svc, jobqueue-api.jobqueue.svc.cluster.local, localhost]
+  usages: [digital signature, server auth]
+  duration: 8760h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {name: jobqueue-ca, kind: Issuer}
+---
+# Shown to Kafka by the publisher, the workers, the migration, and KEDA.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: jobqueue-client-tls
+spec:
+  secretName: jobqueue-client-tls
+  commonName: jobqueue-client
+  usages: [digital signature, client auth]
+  duration: 8760h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {name: jobqueue-ca, kind: Issuer}

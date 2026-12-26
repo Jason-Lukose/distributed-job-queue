@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Runs the system on a local kind cluster. Everything is local and free.
 #
-# Usage: scripts/k8s.sh up|smoke|open|down|lint
+# Usage: scripts/k8s.sh up|smoke|key <tenant>|open|down|lint
 #   up     create the cluster if needed, then install or upgrade everything
 #   smoke  run one job of each type from inside the cluster
-#   open   show Grafana, Prometheus, Alertmanager, and Jaeger on this machine
+#   key    make an API key for a tenant and print it
+#   open   show the status page, Grafana, Prometheus, Alertmanager, and Jaeger
 #   down   delete the cluster and its data
 #   lint   check the chart and manifests (no cluster or Docker needed)
 # CLUSTER names the cluster (default "jobqueue").
@@ -17,10 +18,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 CLUSTER="${CLUSTER:-jobqueue}"
 NS=jobqueue
 CHART=deploy/chart/jobqueue
-SERVICES="api publisher scheduler worker migrate testserver check"
+SERVICES="api publisher scheduler worker migrate web testserver check keys"
 THIRD_PARTY="postgres:18.7-alpine apache/kafka:4.4.0"
 KEDA_VERSION=2.21.2
 MONITORING_VERSION=96.9.5
+CERT_MANAGER_VERSION=v1.22.0
 # Our own file, so the user's ~/.kube/config and its current context are never touched.
 export KUBECONFIG="$PWD/.kube/jobqueue"
 
@@ -106,13 +108,42 @@ END \$\$;
 SQL
 }
 
+CERT_MANAGER=(oci://quay.io/jetstack/charts/cert-manager
+  --version "$CERT_MANAGER_VERSION" -f deploy/local/cert-manager.yaml)
 KEDA=(keda --repo https://kedacore.github.io/charts --version "$KEDA_VERSION" -f deploy/local/keda.yaml)
 MONITORING=(oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
   --version "$MONITORING_VERSION" -f deploy/local/monitoring.yaml)
 
-addon_images() {
-  { helm_ template keda "${KEDA[@]}"; helm_ template monitoring "${MONITORING[@]}"; cat deploy/local/jaeger.yaml; } |
-    grep -oE '(image: |--prometheus-config-reloader=)"?[^" ]+' | sed -E 's/^[^=]*(: |=)"?//' | sort -u
+# Loads every image that the manifests on stdin name.
+load_images_of() {
+  local images
+  images="$(grep -oE '(image: |--prometheus-config-reloader=)"?[^" ]+' | sed -E 's/^[^=]*(: |=)"?//' | sort -u)"
+  # shellcheck disable=SC2086 # split into words on purpose
+  pull $images
+  # shellcheck disable=SC2086
+  load_pulled $images
+}
+
+# The chart needs certificates, so this is installed even with MINIMAL=1.
+certificates() {
+  say "installing cert-manager and making the local certificates"
+  # The node pulls these small images itself: Docker cannot export their
+  # platform for `kind load`.
+  helm_ upgrade --install cert-manager "${CERT_MANAGER[@]}" -n cert-manager --create-namespace \
+    --wait=watcher --timeout 8m >"$tmp/cert-manager.log" 2>&1 ||
+    { cat "$tmp/cert-manager.log"; die "cert-manager did not install"; }
+  kc apply -f deploy/local/certs.yaml
+  kc wait --for=condition=Ready certificate --all --timeout=120s
+}
+
+# The local PostgreSQL and Kafka, and who may connect to them.
+infrastructure() {
+  kc apply -f deploy/local/postgres.yaml -f deploy/local/kafka.yaml -f deploy/local/netpol.yaml
+  wait_for_infrastructure
+}
+wait_for_infrastructure() {
+  kc rollout status statefulset/postgres --timeout=300s
+  kc rollout status deployment/kafka --timeout=300s
 }
 
 addons() {
@@ -121,15 +152,16 @@ addons() {
   secret monitoring grafana-admin --from-literal=user=admin
   secret "$NS" jobqueue-scaler
   scaler_login
-  local images
-  images="$(addon_images)"
-  # shellcheck disable=SC2086 # split into words on purpose
-  pull $images
-  # shellcheck disable=SC2086
-  load_pulled $images
+  # KEDA checks PostgreSQL's certificate against this copy of the CA.
+  kc get namespace keda >/dev/null 2>&1 || kc create namespace keda
+  kc get secret jobqueue-client-tls -o jsonpath='{.data.ca\.crt}' | base64 --decode |
+    kc -n keda create configmap jobqueue-ca --from-file=ca.crt=/dev/stdin --dry-run=client -o yaml |
+    kc -n keda apply -f -
+  { helm_ template keda "${KEDA[@]}"; helm_ template monitoring "${MONITORING[@]}"; cat deploy/local/jaeger.yaml; } |
+    load_images_of
   kc apply -f deploy/local/jaeger.yaml
   local keda=0 monitoring=0
-  helm_ upgrade --install keda "${KEDA[@]}" -n keda --create-namespace \
+  helm_ upgrade --install keda "${KEDA[@]}" -n keda \
     --wait=watcher --timeout 4m >"$tmp/keda.log" 2>&1 &
   local keda_pid=$!
   helm_ upgrade --install monitoring "${MONITORING[@]}" -n monitoring \
@@ -140,6 +172,10 @@ addons() {
   kc rollout status deployment/jaeger --timeout=300s
 }
 
+# Chart settings for a cluster that has no KEDA, Prometheus, or Jaeger.
+WITHOUT_ADDONS=(--set worker.autoscaling.enabled=false --set otel.endpoint= --set metrics.monitor.enabled=false
+  --set metrics.alerts.enabled=false --set metrics.dashboard.enabled=false)
+
 up() {
   for s in $SERVICES; do
     docker image inspect "jobqueue-$s:local" >/dev/null 2>&1 || {
@@ -147,6 +183,12 @@ up() {
       docker compose --profile tools build
       break
     }
+  done
+  # Images that compose.yaml does not describe are built from the Dockerfile.
+  local s described
+  described="$(docker compose --profile tools config --services)"
+  for s in $SERVICES; do
+    grep -qx "$s" <<<"$described" || docker build --quiet --target "$s" -t "jobqueue-$s:local" . >/dev/null
   done
   # shellcheck disable=SC2086 # split into words on purpose
   pull $THIRD_PARTY
@@ -163,12 +205,12 @@ up() {
   kc wait --for=condition=Ready node --all --timeout=180s
 
   say "loading images"
-  local s tag tags=()
+  local tag tags=()
   for s in $SERVICES; do
     tag="$(tag_of "$s")"
     docker tag "jobqueue-$s:local" "jobqueue-$s:$tag"
     case "$s" in
-      testserver | check) load control-plane "jobqueue-$s:$tag" ;;
+      testserver | check | keys) load control-plane "jobqueue-$s:$tag" ;;
       *) load workers "jobqueue-$s:$tag" ;;
     esac
     tags+=(--set-string "image.tags.$s=$tag")
@@ -176,56 +218,74 @@ up() {
   # shellcheck disable=SC2086 # two words on purpose
   load_pulled $THIRD_PARTY
 
-  say "installing PostgreSQL, Kafka, and the test server"
   kc get namespace "$NS" >/dev/null 2>&1 || kc create namespace "$NS"
+  certificates
+
+  say "installing PostgreSQL, Kafka, and the test server"
   # Made once: PostgreSQL takes its password only when it first creates its data.
   # Local only, random, and passed through a pipe so it is never on disk or in argv.
   secret "$NS" jobqueue-db
-  kc apply -f deploy/local/postgres.yaml -f deploy/local/kafka.yaml
+  infrastructure
   sed "s|jobqueue-testserver:local|jobqueue-testserver:$(tag_of testserver)|" deploy/local/testserver.yaml |
     kc apply -f -
-  kc rollout status statefulset/postgres --timeout=300s
-  kc rollout status deployment/kafka --timeout=300s
   kc rollout status deployment/testserver --timeout=120s
 
   if [[ -n "${MINIMAL:-}" ]]; then
-    tags+=(--set worker.autoscaling.enabled=false --set otel.endpoint= --set metrics.monitor.enabled=false
-      --set metrics.alerts.enabled=false --set metrics.dashboard.enabled=false)
+    tags+=("${WITHOUT_ADDONS[@]}")
   else
     addons
   fi
 
   say "installing the chart"
-  # K8S_HELM_ARGS adds settings, for example: --set probes.http=false
+  # K8S_HELM_ARGS adds settings, for example: --set web.enabled=false
   # shellcheck disable=SC2086 # split into words on purpose
   helm_ upgrade --install jobqueue "$CHART" -f deploy/local/values.yaml "${tags[@]}" \
     --wait=watcher --wait-for-jobs --timeout 5m ${K8S_HELM_ARGS:-}
   say "ready"
 }
 
+# Runs one of the programs that run once, check or keys, as a Job.
+run_job() { # <manifest> <job name> <image> <arguments>...
+  local manifest="$1" name="$2" image="$3" args
+  shift 3
+  args="$(printf '"%s",' "$@")"
+  load control-plane "$image" >/dev/null 2>&1
+  kc delete job "$name" --ignore-not-found --wait >/dev/null
+  sed -e "s|image: jobqueue-$name:local|image: $image|" -e "s|args: \[[a-z]*\]|args: [${args%,}]|" \
+    -e "s|activeDeadlineSeconds: 420|activeDeadlineSeconds: 900|" "$manifest" | kc apply -f - >/dev/null
+}
+
+# Prints the tag under which the image built here was given to the cluster. It
+# may have been rebuilt since the cluster was last updated.
+current() { # <service>
+  local tag
+  tag="$(tag_of "$1")"
+  docker tag "jobqueue-$1:local" "jobqueue-$1:$tag"
+  echo "jobqueue-$1:$tag"
+}
+
 start_check() { # <arguments of cmd/check>...
   exists || die "no cluster named $CLUSTER: run make k8s-up"
-  local args tag
-  args="$(printf '"%s",' "$@")"
-  # It may have been rebuilt since the cluster was last updated.
-  tag="$(tag_of check)"
-  docker tag "jobqueue-check:local" "jobqueue-check:$tag"
-  load control-plane "jobqueue-check:$tag" >/dev/null 2>&1
-  kc delete job check --ignore-not-found --wait >/dev/null
-  sed -e "s|jobqueue-check:local|jobqueue-check:$tag|" -e "s|args: \[smoke\]|args: [${args%,}]|" \
-    deploy/local/check.yaml | kc apply -f - >/dev/null
+  run_job deploy/local/check.yaml check "$(current check)" "$@"
 }
 
 # `kubectl wait` watches for one condition only, and a Job can end two ways.
-check_state() { kc get job check -o jsonpath='{.status.conditions[?(@.status=="True")].type}'; }
+job_state() { kc get job "$1" -o jsonpath='{.status.conditions[?(@.status=="True")].type}'; }
+check_state() { job_state check; }
 
-finish_check() {
+wait_for_job() { # <job name>: prints Complete or Failed, or what there is after 900 s
   local state=""
-  for _ in $(seq 1 420); do
-    state="$(check_state)"
+  for _ in $(seq 1 900); do
+    state="$(job_state "$1")"
     [[ "$state" == *Complete* || "$state" == *Failed* ]] && break
     sleep 1
   done
+  echo "$state"
+}
+
+finish_check() {
+  local state
+  state="$(wait_for_job check)"
   kc logs job/check || true
   [[ "$state" == *Complete* ]] || die "the check did not pass"
 }
@@ -236,17 +296,37 @@ smoke() {
   finish_check
 }
 
+key() { # <tenant>
+  [[ "${1:-}" =~ ^[A-Za-z0-9._-]{1,128}$ ]] ||
+    die "name a tenant: 1 to 128 letters, digits, dots, dashes, or underscores (make k8s-key TENANT=demo)"
+  exists || die "no cluster named $CLUSTER: run make k8s-up"
+  run_job deploy/local/keys.yaml keys "$(current keys)" create "$1"
+  local state
+  state="$(wait_for_job keys)"
+  # The log holds the key, so the Job does not outlive this command.
+  kc logs job/keys
+  kc delete job keys >/dev/null
+  [[ "$state" == *Complete* ]] || die "no key was made"
+}
+
 open() {
   exists || die "no cluster named $CLUSTER: run make k8s-up"
   trap 'kill $(jobs -p) 2>/dev/null' EXIT
-  kc -n monitoring port-forward svc/monitoring-grafana 3000:80 >/dev/null &
-  kc -n monitoring port-forward svc/monitoring-prometheus 9091:9090 >/dev/null &
-  kc -n monitoring port-forward svc/monitoring-alertmanager 9093 >/dev/null &
-  kc port-forward svc/jaeger 16686 >/dev/null &
-  echo "Dashboard:    http://localhost:3000/d/jobqueue"
-  echo "Prometheus:   http://localhost:9091"
-  echo "Alertmanager: http://localhost:9093"
-  echo "Traces:       http://localhost:16686"
+  if kc get service jobqueue-web >/dev/null 2>&1; then
+    kc port-forward svc/jobqueue-web 8081 >/dev/null &
+    echo "Status page:  http://localhost:8081 (sign in with a key from: make k8s-key TENANT=demo)"
+  fi
+  # Absent with MINIMAL=1.
+  if kc get namespace monitoring >/dev/null 2>&1; then
+    kc -n monitoring port-forward svc/monitoring-grafana 3000:80 >/dev/null &
+    kc -n monitoring port-forward svc/monitoring-prometheus 9091:9090 >/dev/null &
+    kc -n monitoring port-forward svc/monitoring-alertmanager 9093 >/dev/null &
+    kc port-forward svc/jaeger 16686 >/dev/null &
+    echo "Dashboard:    http://localhost:3000/d/jobqueue"
+    echo "Prometheus:   http://localhost:9091"
+    echo "Alertmanager: http://localhost:9093"
+    echo "Traces:       http://localhost:16686"
+  fi
   echo "Press Ctrl-C to stop."
   wait
 }
@@ -259,7 +339,8 @@ lint() {
   local version=1.36.4 optional=(--set worker.autoscaling.enabled=true
     --set metrics.monitor.enabled=true --set metrics.monitor.labels.release=monitoring
     --set metrics.alerts.enabled=true --set metrics.dashboard.enabled=true
-    --set otel.endpoint=http://jaeger:4317 --set-string worker.env.WORKER_LEASE=60s)
+    --set otel.endpoint=http://jaeger:4317 --set-string worker.env.WORKER_LEASE=60s
+    --set api.insecurePort=50051 --set 'networkPolicy.webFrom[0].podSelector.matchLabels.app=x')
   conform() { bin/kubeconform -strict -summary -kubernetes-version "$version" "$@"; }
   render() { bin/helm template jobqueue "$CHART" --namespace "$NS" "$@"; }
 
@@ -271,13 +352,16 @@ lint() {
   say "schemas, every option on (custom resources skipped)"
   render -f deploy/local/values.yaml "${optional[@]}" | conform -skip PodMonitor,PrometheusRule,ScaledObject,TriggerAuthentication
   say "schemas, local manifests"
-  conform deploy/local/postgres.yaml deploy/local/kafka.yaml deploy/local/testserver.yaml deploy/local/check.yaml deploy/local/jaeger.yaml
+  conform deploy/local/{postgres,kafka,netpol,testserver,check,keys,jaeger}.yaml
+  # All custom resources, so this only shows that the file parses.
+  conform -skip Issuer,Certificate deploy/local/certs.yaml
   say "every chart pod is locked down, bounded, and probed"
-  render | conform -schema-location 'deploy/policy/{{ .ResourceKind }}.json' -skip Service,PodDisruptionBudget
+  render | conform -schema-location 'deploy/policy/{{ .ResourceKind }}.json' -skip Service,PodDisruptionBudget,NetworkPolicy
 }
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 case "${1:-}" in
   up | smoke | open | down | lint) "$1" ;;
-  *) die "usage: scripts/k8s.sh up|smoke|open|down|lint" ;;
+  key) key "${2:-}" ;;
+  *) die "usage: scripts/k8s.sh up|smoke|key <tenant>|open|down|lint" ;;
 esac

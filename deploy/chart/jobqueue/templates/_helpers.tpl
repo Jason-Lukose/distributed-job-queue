@@ -35,6 +35,8 @@ securityContext:
   # The images' user, as a number so the kubelet can check it is not root.
   runAsUser: 65532
   runAsGroup: 65532
+  # Lets that user read the keys in mounted Secrets, which nobody else can.
+  fsGroup: 65532
   seccompProfile: {type: RuntimeDefault}
 {{- end }}
 
@@ -51,6 +53,9 @@ securityContext:
 - {name: PGUSER, value: {{ .Values.database.user | quote }}}
 - {name: PGDATABASE, value: {{ .Values.database.name | quote }}}
 - {name: PGSSLMODE, value: {{ .Values.database.sslmode | quote }}}
+{{- if .Values.database.caSecret }}
+- {name: PGSSLROOTCERT, value: /etc/jobqueue/db-ca/ca.crt}
+{{- end }}
 - name: PGPASSWORD
   valueFrom:
     secretKeyRef: {name: {{ .Values.database.existingSecret | quote }}, key: {{ .Values.database.passwordKey | quote }}}
@@ -61,4 +66,40 @@ securityContext:
 - {name: KAFKA_TOPIC, value: {{ .Values.kafka.topic | quote }}}
 - {name: KAFKA_GROUP, value: {{ .Values.kafka.group | quote }}}
 - {name: KAFKA_REPLICATION, value: {{ .Values.kafka.replication | quote }}}
+- {name: TLS_CA_FILE, value: /etc/jobqueue/tls/ca.crt}
+- {name: TLS_CERT_FILE, value: /etc/jobqueue/tls/tls.crt}
+- {name: TLS_KEY_FILE, value: /etc/jobqueue/tls/tls.key}
+{{- end }}
+
+{{/*
+The Secrets a pod reads, as (dict "root" $ "tls" <Secret> "keys" (list ...)).
+Only the named files are mounted, so a pod gets no key that it does not use.
+*/}}
+{{- define "jobqueue.volumeMounts" -}}
+{{- if .tls }}
+- {name: tls, mountPath: /etc/jobqueue/tls, readOnly: true}
+{{- end }}
+{{- if and .db .root.Values.database.caSecret }}
+- {name: db-ca, mountPath: /etc/jobqueue/db-ca, readOnly: true}
+{{- end }}
+{{- end }}
+
+{{- define "jobqueue.volumes" -}}
+{{- if .tls }}
+- name: tls
+  secret:
+    secretName: {{ .tls | quote }}
+    defaultMode: 0440
+    items:
+      {{- range .keys }}
+      - {key: {{ . }}, path: {{ . }}}
+      {{- end }}
+{{- end }}
+{{- if and .db .root.Values.database.caSecret }}
+- name: db-ca
+  secret:
+    secretName: {{ .root.Values.database.caSecret | quote }}
+    defaultMode: 0440
+    items: [{key: ca.crt, path: ca.crt}]
+{{- end }}
 {{- end }}

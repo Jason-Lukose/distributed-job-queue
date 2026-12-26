@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} - Job queue</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+<a href="/">Job queue</a>
+{{if .SignedIn}}<form method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}
+</header>
+<main>
+{{with .Message}}<p class="message" role="alert">{{.}}</p>{{end}}
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>

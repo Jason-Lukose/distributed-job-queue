@@ -1,6 +1,14 @@
 {{- range $name := list "api" "publisher" "scheduler" "worker" }}
 {{- $svc := index $.Values $name }}
 {{- $ctx := dict "root" $ "name" $name }}
+{{- $files := dict "root" $ "db" true "tls" "" "keys" (list) }}
+{{- if eq $name "api" }}
+{{- $_ := set $files "tls" $svc.tlsSecret }}
+{{- $_ := set $files "keys" (list "tls.crt" "tls.key") }}
+{{- else if has $name (list "publisher" "worker") }}
+{{- $_ := set $files "tls" $.Values.kafka.tlsSecret }}
+{{- $_ := set $files "keys" (list "ca.crt" "tls.crt" "tls.key") }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -54,6 +62,14 @@ spec:
             - {name: OPS_ADDR, value: ":{{ $.Values.metrics.port }}"}
             {{- if eq $name "api" }}
             - {name: LISTEN_ADDR, value: ":{{ $svc.port }}"}
+            - {name: TLS_CERT_FILE, value: /etc/jobqueue/tls/tls.crt}
+            - {name: TLS_KEY_FILE, value: /etc/jobqueue/tls/tls.key}
+            {{- if $svc.insecurePort }}
+            {{- if eq (int $svc.insecurePort) (int $svc.port) }}
+            {{- fail "api.insecurePort must differ from api.port" }}
+            {{- end }}
+            - {name: INSECURE_LISTEN_ADDR, value: ":{{ $svc.insecurePort }}"}
+            {{- end }}
             {{- end }}
             {{- if eq $name "worker" }}
             - {name: WORKER_CONCURRENCY, value: {{ $svc.concurrency | quote }}}
@@ -69,36 +85,34 @@ spec:
             - {name: metrics, containerPort: {{ $.Values.metrics.port }}}
             {{- if eq $name "api" }}
             - {name: grpc, containerPort: {{ $svc.port }}}
+            {{- if $svc.insecurePort }}
+            - {name: insecure, containerPort: {{ $svc.insecurePort }}}
             {{- end }}
-          {{- if eq $name "api" }}
-          {{- if $.Values.probes.grpc }}
-          # Liveness ignores PostgreSQL, because restarting cannot fix an
-          # outage. Readiness checks it, so calls are not sent to a pod that
-          # would only fail them.
+            {{- end }}
+          # Probes use the metrics port, because Kubernetes cannot probe gRPC over
+          # TLS. Liveness ignores PostgreSQL, since a restart cannot fix an outage.
           livenessProbe:
-            grpc: {port: {{ $svc.port }}}
+            httpGet: {path: /healthz, port: metrics}
             periodSeconds: 10
+            timeoutSeconds: 3
+          # The API's checks PostgreSQL, so calls are not sent to a pod that would
+          # only fail them. Nothing routes to the other pods; theirs makes a
+          # rollout wait until a new pod answers before it counts.
           readinessProbe:
-            grpc: {port: {{ $svc.port }}, service: jobqueue.v1.JobQueueService}
+            httpGet: {path: {{ ternary "/readyz" "/healthz" (eq $name "api") }}, port: metrics}
             periodSeconds: 5
-          {{- end }}
+            timeoutSeconds: 3
+          {{- if eq $name "api" }}
           lifecycle:
             preStop:
               sleep: {seconds: {{ $svc.preStopSeconds }}}
-          {{- else if $.Values.probes.http }}
-          livenessProbe:
-            httpGet: {path: /healthz, port: metrics}
-            periodSeconds: 10
-            timeoutSeconds: 3
-          # Nothing routes to these pods; this makes a rollout wait until a
-          # new pod answers before it counts.
-          readinessProbe:
-            httpGet: {path: /healthz, port: metrics}
-            periodSeconds: 5
-            timeoutSeconds: 3
           {{- end }}
+          volumeMounts:
+            {{- include "jobqueue.volumeMounts" $files | trim | nindent 12 }}
           resources:
             {{- toYaml $svc.resources | nindent 12 }}
+      volumes:
+        {{- include "jobqueue.volumes" $files | trim | nindent 8 }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

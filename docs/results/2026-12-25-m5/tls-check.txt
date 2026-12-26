@@ -1,0 +1,288 @@
+docker compose --profile tools build
+#1 [internal] load local bake definitions
+#1 reading from stdin 5.18kB done
+#1 DONE 0.0s
+
+#2 [migrate internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.37kB done
+#2 DONE 0.0s
+
+#3 [migrate internal] load metadata for docker.io/library/golang:1.27.5-alpine
+#3 DONE 0.0s
+
+#4 [worker internal] load metadata for gcr.io/distroless/static-debian13:nonroot
+#4 DONE 0.0s
+
+#5 [scheduler internal] load .dockerignore
+#5 transferring context: 90B done
+#5 DONE 0.0s
+
+#6 [web base 1/1] FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 done
+#6 DONE 0.0s
+
+#7 [publisher build 1/9] FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+#7 resolve docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa done
+#7 DONE 0.0s
+
+#8 [keys internal] load build context
+#8 transferring context: 4.88kB done
+#8 DONE 0.0s
+
+#9 [publisher publisher 1/1] COPY --from=build /out/publisher /app
+#9 CACHED
+
+#10 [web build 8/9] COPY migrations migrations
+#10 CACHED
+
+#11 [web build 2/9] WORKDIR /src
+#11 CACHED
+
+#12 [web build 9/9] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
+#12 CACHED
+
+#13 [web build 6/9] COPY gen gen
+#13 CACHED
+
+#14 [web build 4/9] RUN go mod download
+#14 CACHED
+
+#15 [web build 7/9] COPY internal internal
+#15 CACHED
+
+#16 [web build 3/9] COPY go.mod go.sum ./
+#16 CACHED
+
+#17 [web build 5/9] COPY cmd cmd
+#17 CACHED
+
+#18 [worker worker 1/1] COPY --from=build /out/worker /app
+#18 CACHED
+
+#19 [migrate migrate 1/1] COPY --from=build /out/migrate /app
+#19 CACHED
+
+#20 [scheduler scheduler 1/1] COPY --from=build /out/scheduler /app
+#20 CACHED
+
+#21 [testserver testserver 1/1] COPY --from=build /out/testserver /app
+#21 CACHED
+
+#22 [keys keys 1/1] COPY --from=build /out/keys /app
+#22 CACHED
+
+#23 [web web 1/1] COPY --from=build /out/web /app
+#23 CACHED
+
+#24 [api api 1/1] COPY --from=build /out/api /app
+#24 CACHED
+
+#25 [web] exporting to image
+#25 exporting layers
+#25 ...
+
+#26 [check check 1/1] COPY --from=build /out/check /app
+#26 CACHED
+
+#25 [web] exporting to image
+#25 exporting layers done
+#25 exporting manifest sha256:666afb6c6baecf56cd9738b09629f834e981d7c1ab0481389fc9b61e9e88045b done
+#25 exporting config sha256:a57e9681be45c7b7bfb47360c1bd16ebb2575eb7c90e5952b454a9a20162f00d done
+#25 exporting attestation manifest sha256:fa581d151a54d7961807432de908d47f56cfb1fcf9d92ac0f2e069f57e26d2be 0.1s done
+#25 exporting manifest list sha256:9653d4d066895adeb7f0e59b003a74f29e360afa9560292a7c62fd677ed5e5cb
+#25 exporting manifest list sha256:9653d4d066895adeb7f0e59b003a74f29e360afa9560292a7c62fd677ed5e5cb 0.0s done
+#25 naming to docker.io/library/jobqueue-web:local done
+#25 unpacking to docker.io/library/jobqueue-web:local 0.0s done
+#25 DONE 0.2s
+
+#27 [publisher] exporting to image
+#27 exporting layers done
+#27 exporting manifest sha256:787f67f84b21cef4a9a7af7fd6f91d6ed803769b365f2da3f578ef1201457c48 done
+#27 exporting config sha256:e085f4cb71f0f8c64f7636700c065a4c8969b83554772cabbef2cb14ee5667a4 done
+#27 exporting attestation manifest sha256:f6d58c287b8a8e58c6219dcb703030b9acbaa3deb2160b3b786f5541185b1d92 0.0s done
+#27 exporting manifest list sha256:f85a8d8bdb8e233300747a727213732ccbfe78ae4b5cd131c0a40d41e87169b5 0.0s done
+#27 naming to docker.io/library/jobqueue-publisher:local done
+#27 unpacking to docker.io/library/jobqueue-publisher:local 0.0s done
+#27 DONE 0.2s
+
+#28 [worker] exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:392f78b77f2c926f7b9d37ca08bc87831d870ffe4573d657df6b71f12fb80ea6 done
+#28 exporting config sha256:922a1826167ace41c59c205910b8ef4d17a381ef6e4b4cda876fb863ca8a4ce3 done
+#28 exporting attestation manifest sha256:5afb9e8ab98aade9c402750bf51de61d69753c773620daee6126364f44b1c0c5 0.0s done
+#28 exporting manifest list sha256:bd00bc0090b3d102bc9093ef9ec0b907121c9fe5f089c4953071957174067ed7 0.0s done
+#28 naming to docker.io/library/jobqueue-worker:local done
+#28 unpacking to docker.io/library/jobqueue-worker:local 0.0s done
+#28 DONE 0.2s
+
+#29 [migrate] exporting to image
+#29 exporting layers done
+#29 exporting manifest sha256:33b2e8b0c9d32cb7a4b671a6963f40fc0f654c18c0d930aa678d73f4a17c3a0f done
+#29 exporting config sha256:f403825b289a040ed7f1ca6ef632084d1bd017bd1813b73a4fec3f4b350cdc22 done
+#29 exporting attestation manifest sha256:929d7a6ed12b68e483400d60deab0c1a07ef9edef006fabdc38ec1b10e138342 0.0s done
+#29 exporting manifest list sha256:5243e43e7a8cfdece2fead576013f342fd30318e55c1d045863866c76b4c1d32 0.0s done
+#29 naming to docker.io/library/jobqueue-migrate:local done
+#29 unpacking to docker.io/library/jobqueue-migrate:local 0.0s done
+#29 DONE 0.2s
+
+#30 [scheduler] exporting to image
+#30 exporting layers done
+#30 exporting manifest sha256:dab602aeb51584a23e2333e7cacbd4166738ce173837b05f566690700a8599f8 done
+#30 exporting config sha256:19f6fb1b95f0228612e336e5f8c0f6d2b3540fc10f1419c79be97c2c0abbfb3a done
+#30 exporting attestation manifest sha256:bef3cdb1d1934ce837f46776c7de370c5d4760dc5352006752166fc5e468b601 0.0s done
+#30 exporting manifest list sha256:e61fc8a1f6d3b3a1b0487937a6bdeac15e9efb921d0ea0f025a83aadcfe5e7c5 0.0s done
+#30 naming to docker.io/library/jobqueue-scheduler:local done
+#30 unpacking to docker.io/library/jobqueue-scheduler:local 0.0s done
+#30 DONE 0.2s
+
+#31 [testserver] exporting to image
+#31 exporting layers done
+#31 exporting manifest sha256:ad66302cc532f6bdcd85e12b625e3071ffa0278e3be554fcfdaa34bb72623799 done
+#31 exporting config sha256:bcb9dc207bc61dcb0f8bbda9113632c3a09fc422493a477f2bfb0d7ff7e12f35 done
+#31 exporting attestation manifest sha256:31e36d234091e6c1be631f9255aa453d769f1d28be3ccfe2470baa761188f937 0.0s done
+#31 exporting manifest list sha256:45f13e5102ebd6d1b0a184984212b459e4035a3136a512cfd01c74b421a5cd05 0.0s done
+#31 naming to docker.io/library/jobqueue-testserver:local done
+#31 unpacking to docker.io/library/jobqueue-testserver:local 0.0s done
+#31 DONE 0.2s
+
+#32 [keys] exporting to image
+#32 exporting layers done
+#32 exporting manifest sha256:788ae1096c6884fb3797880800d4ab1a907a4559ca88d756b9f0d4a10cf501d8 done
+#32 exporting config sha256:6d2ee0bca2d4c444bccadf5ba809b593a79c8d8dbd0eb41259c49e23b9f04a28 done
+#32 exporting attestation manifest sha256:b603a83abc71ccfc9d3f537cce7f6aa1da38b5b4cedc2dfeaa1d3aa09accc886 0.1s done
+#32 exporting manifest list sha256:cfb991d5afdc92ede048647732ace9f315dfbdbb902a05aff7e13621a9b03c9f 0.0s done
+#32 naming to docker.io/library/jobqueue-keys:local done
+#32 unpacking to docker.io/library/jobqueue-keys:local 0.0s done
+#32 DONE 0.2s
+
+#33 [api] exporting to image
+#33 exporting layers done
+#33 exporting manifest sha256:2557f20b2dcf6315a52fc8bb2eaf9ba632d87e37c277d077552bf3a1470cd781 done
+#33 exporting config sha256:af503635f2c36397fda63a3b1c3073332c1b49dba0159a96a8130bd17b65e208 0.0s done
+#33 exporting attestation manifest sha256:79259a5dc7351efef910746aa4bc43e08fe067e876a291ead1970e8d8244d000 0.0s done
+#33 exporting manifest list sha256:8fd05cd37ab88eca767258a484ac414cea0eb564bbe001e6b95aeb5b4773e928 0.0s done
+#33 naming to docker.io/library/jobqueue-api:local done
+#33 unpacking to docker.io/library/jobqueue-api:local 0.0s done
+#33 DONE 0.2s
+
+#34 [check] exporting to image
+#34 exporting layers done
+#34 exporting manifest sha256:f8b581ba2f912c22556d5a620fcd04a2567465945cf276303b3a73ee6b4652cc 0.0s done
+#34 exporting config sha256:706ac86c1878be768342e639729e066d61205313740668b4a45e37d51c4d1ac5 done
+#34 exporting attestation manifest sha256:fbf9c4b813d6aa5f4f366148f7e7a4765f43d87f087994945b7cedf98d683079 0.0s done
+#34 exporting manifest list sha256:fc92c62070a24191e53001e11955d3c8ddb0011b7bc11ffcde23ac0501cadc3d 0.0s done
+#34 naming to docker.io/library/jobqueue-check:local done
+#34 unpacking to docker.io/library/jobqueue-check:local 0.0s done
+#34 DONE 0.2s
+
+#35 [certs internal] load metadata for gcr.io/distroless/static-debian13:latest
+#35 DONE 0.3s
+
+#5 [certs internal] load .dockerignore
+#5 transferring context: 90B done
+#5 DONE 0.0s
+
+#7 [certs build 1/9] FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+#7 resolve docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa done
+#7 DONE 0.0s
+
+#8 [certs internal] load build context
+#8 transferring context: 4.88kB done
+#8 DONE 0.0s
+
+#36 [certs certs 1/2] FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
+#36 resolve gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a 0.0s done
+#36 DONE 0.0s
+
+#16 [certs build 3/9] COPY go.mod go.sum ./
+#16 CACHED
+
+#12 [certs build 9/9] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
+#12 CACHED
+
+#11 [certs build 2/9] WORKDIR /src
+#11 CACHED
+
+#15 [certs build 7/9] COPY internal internal
+#15 CACHED
+
+#17 [certs build 5/9] COPY cmd cmd
+#17 CACHED
+
+#13 [certs build 6/9] COPY gen gen
+#13 CACHED
+
+#10 [certs build 8/9] COPY migrations migrations
+#10 CACHED
+
+#14 [certs build 4/9] RUN go mod download
+#14 CACHED
+
+#37 [certs certs 2/2] COPY --from=build /out/certs /app
+#37 CACHED
+
+#38 [certs] exporting to image
+#38 exporting layers done
+#38 exporting manifest sha256:b46f515c766e8bd3ac067ee32551e20257a4f75794fbd5bf33d15aa0e91e1aae
+#38 exporting manifest sha256:b46f515c766e8bd3ac067ee32551e20257a4f75794fbd5bf33d15aa0e91e1aae done
+#38 exporting config sha256:0e2548f256c7c1ada79dfd014206cdf9316989f6c4d9bf136e460fdd9a5e1aa0 done
+#38 exporting attestation manifest sha256:d591f06ff2af48546680cc17f555ccac1037734e188c0383e351676326a34473 0.1s done
+#38 exporting manifest list sha256:c4f948973a810546790620226ce0c7224560fe7e2ce469afc5a98c5166292929 done
+#38 naming to docker.io/library/jobqueue-certs:local done
+#38 unpacking to docker.io/library/jobqueue-certs:local 0.0s done
+#38 DONE 0.2s
+
+#39 [web] resolving provenance for metadata file
+#39 DONE 0.1s
+
+#40 [publisher] resolving provenance for metadata file
+#40 DONE 0.1s
+
+#41 [worker] resolving provenance for metadata file
+#41 DONE 0.1s
+
+#42 [api] resolving provenance for metadata file
+#42 DONE 0.1s
+
+#43 [scheduler] resolving provenance for metadata file
+#43 DONE 0.1s
+
+#44 [keys] resolving provenance for metadata file
+#44 DONE 0.1s
+
+#45 [testserver] resolving provenance for metadata file
+#45 DONE 0.0s
+
+#46 [check] resolving provenance for metadata file
+#46 DONE 0.0s
+
+#47 [migrate] resolving provenance for metadata file
+#47 DONE 0.1s
+
+#48 [certs] resolving provenance for metadata file
+#48 DONE 0.0s
+scripts/tls-check.sh
+PostgreSQL
+ok    a client that trusts our CA connects with TLSv1.3
+ok    an unencrypted connection is refused
+ok    a server that the client's CA did not sign is refused
+ok    TLS 1.2 is refused
+Kafka
+ok    a client with a certificate from our CA lists the topics
+ok    a client without TLS is refused
+ok    a client without a certificate is refused
+ok    a broker that the client's CA did not sign is refused
+ok    the unencrypted controller port is closed to other containers
+API
+ok    a call over TLS with a key succeeds
+ok    a call without TLS is refused
+ok    an API certificate that the client's CA did not sign is refused
+ok    a call without a key is refused
+ok    a call with a wrong key is refused
+Status page
+ok    a visitor without a key is sent to sign in
+ok    the page refuses a wrong key
+ok    with a good key the page lists that tenant's jobs
+Logs
+ok    no password, API key, or private key in 2919 lines of logs
+PASS

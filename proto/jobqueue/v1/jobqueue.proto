@@ -9,6 +9,10 @@ option go_package = "github.com/Jason-Lukose/distributed-job-queue/gen/jobqueue/
 
 // JobQueueService accepts background jobs and reports on them. Delivery is at
 // least once: a job may run more than once, so its effects must be repeatable.
+//
+// Every call needs an API key, sent as metadata "authorization: Bearer <key>". A
+// key works for one tenant. tenant_id may be left empty in any request; naming a
+// tenant other than the key's is refused.
 service JobQueueService {
   // SubmitJob returns only after the job is committed to PostgreSQL.
   rpc SubmitJob(SubmitJobRequest) returns (SubmitJobResponse);

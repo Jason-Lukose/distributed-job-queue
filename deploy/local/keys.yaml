@@ -1,0 +1,40 @@
+# The keys tool, run once inside the cluster by `scripts/k8s.sh key <tenant>`,
+# which sets its arguments. It writes to PostgreSQL directly.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keys
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 60
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: keys}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: keys
+          image: jobqueue-keys:local
+          imagePullPolicy: Never
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          args: [list]
+          env:
+            - {name: PGHOST, value: postgres.jobqueue.svc.cluster.local}
+            - {name: PGUSER, value: jobqueue}
+            - {name: PGDATABASE, value: jobqueue}
+            - {name: PGSSLMODE, value: verify-full}
+            - {name: PGSSLROOTCERT, value: /etc/jobqueue/ca/ca.crt}
+            - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: jobqueue-db, key: password}}}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: ca, mountPath: /etc/jobqueue/ca, readOnly: true}
+      volumes:
+        - name: ca
+          secret: {secretName: jobqueue-client-tls, defaultMode: 0440, items: [{key: ca.crt, path: ca.crt}]}

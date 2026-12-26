@@ -16,9 +16,10 @@ cd "$(dirname "$0")/.."
 rate="$1" length="$2" watch="${WATCH:-1}" disk="${DISK_MS:-3}"
 
 export COMPOSE_PROJECT_NAME=jobqueue-bench COMPOSE_FILE=compose.yaml:deploy/bench/compose.yaml
-export API_PORT="" # any free port
+export API_PORT="" WEB_PORT="" # any free ports
 export DISK_US=$((disk * 1000))
-[[ "$watch" == 1 ]] || export PG_PRELOAD=""
+# Keeps count of every statement.
+[[ "$watch" != 1 ]] || export PG_PRELOAD=pg_stat_statements
 
 compose() { docker compose --progress quiet "$@"; }
 sql() { compose exec -T postgres psql -U jobqueue -At -F ' ' "$@"; }
@@ -59,6 +60,13 @@ echo
 code=0
 if [[ "${K6:-0}" == 1 ]]; then
   compose run --rm --no-deps -T check bench -rate 100 -for 5s -wait 5m >/dev/null # warm up
+  # One tenant for every 50 jobs a second, each with its own key. The keys go to
+  # k6 through the environment, so they are neither shown nor in the arguments.
+  tenants=()
+  for ((i = 0; i < (rate < 50 ? 1 : rate / 50); i++)); do tenants+=("k6-$i"); done
+  KEYS="$(compose run --build --rm --no-deps -T keys create -name bench "${tenants[@]}" 2>/dev/null | awk '{ print $NF }')"
+  [[ -n "$KEYS" ]] || { echo "FAIL: could not make API keys"; exit 1; }
+  export KEYS
   compose run --rm --no-deps -T -e RATE="$rate" -e LENGTH="$length" k6 run --quiet /k6.js || code=$?
 else
   compose run --rm --no-deps -T check bench -rate "$rate" -for "$length" -wait 60m \

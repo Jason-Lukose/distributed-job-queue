@@ -8,6 +8,7 @@ package queue
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -65,6 +66,8 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}
 // Config names the Kafka cluster, topics, and worker groups.
 type Config struct {
 	Brokers []string
+	// TLS encrypts connections and proves to Kafka who this is. Nil means none.
+	TLS *tls.Config
 	// Topic and Group name the normal lane. The others add a suffix to both.
 	Topic string
 	Group string
@@ -85,7 +88,7 @@ func (c Config) Topics() []string {
 // safe to repeat. Kafka keeps messages for a limited time; that is enough,
 // since PostgreSQL can recreate any of them.
 func EnsureTopics(ctx context.Context, cfg Config) error {
-	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...),
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.DialTLSConfig(cfg.TLS),
 		// Otherwise a reply from before the topic was visible is reused for 5 s.
 		kgo.MetadataMinAge(50*time.Millisecond))
 	if err != nil {
@@ -140,7 +143,7 @@ type Producer struct {
 // NewProducer returns a Producer. It connects when first used.
 func NewProducer(cfg Config) (*Producer, error) {
 	client, err := kgo.NewClient(
-		kgo.SeedBrokers(cfg.Brokers...),
+		kgo.SeedBrokers(cfg.Brokers...), kgo.DialTLSConfig(cfg.TLS),
 		kgo.RequiredAcks(kgo.AllISRAcks()),
 		// Spread jobs evenly, so no worker gets a whole batch.
 		kgo.RecordPartitioner(kgo.RoundRobinPartitioner()),
@@ -221,7 +224,7 @@ func NewConsumer(cfg Config, log *slog.Logger) (*Consumer, error) {
 	c := &Consumer{log: log}
 	for _, l := range lanes {
 		client, err := kgo.NewClient(
-			kgo.SeedBrokers(cfg.Brokers...),
+			kgo.SeedBrokers(cfg.Brokers...), kgo.DialTLSConfig(cfg.TLS),
 			kgo.ConsumerGroup(cfg.Group+l.suffix),
 			kgo.ConsumeTopics(cfg.Topic+l.suffix),
 			kgo.DisableAutoCommit(),

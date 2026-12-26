@@ -47,6 +47,8 @@ spec:
         # from a group that has not committed yet.
         offsetResetPolicy: earliest
         version: 3.6.0
+        tls: enable
+      authenticationRef: {name: {{ $name }}-kafka}
     {{- end }}
     - type: postgresql
       name: running
@@ -54,7 +56,7 @@ spec:
         host: {{ $.Values.database.host | quote }}
         port: {{ $.Values.database.port | quote }}
         dbName: {{ $.Values.database.name | quote }}
-        sslmode: {{ $.Values.database.sslmode | quote }}
+        sslmode: {{ .autoscaling.database.sslmode | default $.Values.database.sslmode | quote }}
         userName: {{ .autoscaling.database.user | quote }}
         query: SELECT count(*) FROM jobs WHERE status = 'running'
         targetQueryValue: {{ .concurrency | quote }}
@@ -71,5 +73,17 @@ spec:
     - parameter: password
       name: {{ .autoscaling.database.existingSecret | quote }}
       key: {{ .autoscaling.database.passwordKey | quote }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ $name }}-kafka
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+spec:
+  secretTargetRef:
+    - {parameter: ca, name: {{ $.Values.kafka.tlsSecret | quote }}, key: ca.crt}
+    - {parameter: cert, name: {{ $.Values.kafka.tlsSecret | quote }}, key: tls.crt}
+    - {parameter: key, name: {{ $.Values.kafka.tlsSecret | quote }}, key: tls.key}
 {{- end }}
 {{- end }}

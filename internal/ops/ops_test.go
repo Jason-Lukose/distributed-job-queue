@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,7 +28,7 @@ func get(t *testing.T, url string) (int, string) {
 func TestHealthFollowsThePulse(t *testing.T) {
 	t.Parallel()
 	p := NewPulse(time.Hour)
-	srv := httptest.NewServer(Handler(NewRegistry(), p.Check))
+	srv := httptest.NewServer(Handler(NewRegistry(), Checks{Live: p.Check}))
 	defer srv.Close()
 	if code, _ := get(t, srv.URL+"/healthz"); code != http.StatusOK {
 		t.Errorf("beating: %d, want 200", code)
@@ -41,5 +43,19 @@ func TestHealthFollowsThePulse(t *testing.T) {
 	}
 	if _, body := get(t, srv.URL+"/metrics"); !strings.Contains(body, "go_goroutines") {
 		t.Error("no Go metrics")
+	}
+}
+
+// During an outage of PostgreSQL, calls must go elsewhere but nothing restarts.
+func TestReadyIsNotAlive(t *testing.T) {
+	t.Parallel()
+	down := func(context.Context) error { return errors.New("dial postgres.internal") }
+	srv := httptest.NewServer(Handler(NewRegistry(), Checks{Live: Alive, Ready: down}))
+	defer srv.Close()
+	if code, _ := get(t, srv.URL+"/healthz"); code != http.StatusOK {
+		t.Errorf("healthz: %d, want 200", code)
+	}
+	if code, body := get(t, srv.URL+"/readyz"); code != http.StatusServiceUnavailable || strings.Contains(body, "postgres") {
+		t.Errorf("readyz: %d %q, want 503 without the reason", code, body)
 	}
 }

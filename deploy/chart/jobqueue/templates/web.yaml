@@ -1,0 +1,68 @@
+{{- if .Values.web.enabled }}
+{{- $ctx := dict "root" $ "name" "web" }}
+{{- $name := printf "%s-web" (include "jobqueue.fullname" .) }}
+# The status page. Only the API's CA is mounted, not its key: the page holds no
+# credential of its own, and each visitor signs in with an API key.
+{{- $files := dict "root" $ "db" false "tls" .Values.api.tlsSecret "keys" (list "ca.crt") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "jobqueue.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "jobqueue.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "jobqueue.podDefaults" . | nindent 6 }}
+      terminationGracePeriodSeconds: {{ .Values.web.terminationGracePeriodSeconds }}
+      containers:
+        - name: web
+          {{- include "jobqueue.image" $ctx | nindent 10 }}
+          {{- include "jobqueue.containerSecurity" . | nindent 10 }}
+          env:
+            - {name: LISTEN_ADDR, value: ":{{ .Values.web.port }}"}
+            - {name: API_ADDR, value: "dns:///{{ include "jobqueue.fullname" . }}-api:{{ .Values.api.port }}"}
+            - {name: TLS_CA_FILE, value: /etc/jobqueue/tls/ca.crt}
+            {{- with .Values.otel.endpoint }}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ . | quote }}}
+            {{- end }}
+            {{- range $key, $value := .Values.web.env }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: {{ .Values.web.port }}}
+          # The sign-in form needs no key and does not call the API.
+          livenessProbe:
+            httpGet: {path: /login, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /login, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "jobqueue.volumeMounts" $files | trim | nindent 12 }}
+      volumes:
+        {{- include "jobqueue.volumes" $files | trim | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "jobqueue.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "jobqueue.selector" $ctx | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.web.port }}, targetPort: http, appProtocol: http}
+{{- end }}

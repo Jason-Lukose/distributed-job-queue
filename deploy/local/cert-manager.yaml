@@ -1,0 +1,9 @@
+# cert-manager for the local cluster, on the control plane for the same reason as
+# PostgreSQL and Kafka: draining a worker node must not remove it.
+crds: {enabled: true}
+nodeSelector: &node {node-role.kubernetes.io/control-plane: ""}
+tolerations: &taint [{key: node-role.kubernetes.io/control-plane, effect: NoSchedule}]
+webhook: {nodeSelector: *node, tolerations: *taint}
+cainjector: {nodeSelector: *node, tolerations: *taint}
+startupapicheck: {nodeSelector: *node, tolerations: *taint}
+prometheus: {enabled: false}

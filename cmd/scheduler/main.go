@@ -39,7 +39,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	jobs := store.New(pool).WithLimits(limits)
 	jobs.ReportTypes(handlers.Types()...)
 	s := scheduler.New(cfg, pool, jobs, log)
-	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(jobs, s), s.Health)
+	stopOps, err := ops.Serve(ctx, opsAddr, ops.NewRegistry(jobs, s), ops.Checks{Live: s.Health})
 	if err != nil {
 		return err
 	}

@@ -53,7 +53,7 @@ func TestOneTraceFromSubmitToHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.NewServer(s, []string{"test"}, log, ops.NewRegistry())
+	srv := api.New(s, []string{"test"}, log, ops.NewRegistry()).OldServer()
 	go func() { _ = srv.Serve(lis) }()
 	defer srv.Stop()
 	producer, err := queue.NewProducer(kafka)

@@ -1,0 +1,334 @@
+docker compose --profile tools build
+#1 [internal] load local bake definitions
+#1 reading from stdin 5.18kB done
+#1 DONE 0.0s
+
+#2 [testserver internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.37kB done
+#2 DONE 0.0s
+
+#3 [scheduler internal] load metadata for docker.io/library/golang:1.27.5-alpine
+#3 DONE 0.0s
+
+#4 [publisher internal] load metadata for gcr.io/distroless/static-debian13:nonroot
+#4 DONE 0.1s
+
+#5 [testserver internal] load .dockerignore
+#5 transferring context: 90B done
+#5 DONE 0.0s
+
+#6 [web internal] load build context
+#6 DONE 0.0s
+
+#7 [web build 1/9] FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+#7 resolve docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+#7 resolve docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa 0.0s done
+#7 DONE 0.0s
+
+#8 [publisher base 1/1] FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#8 resolve gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#8 DONE 0.0s
+
+#6 [testserver internal] load build context
+#6 transferring context: 4.88kB done
+#6 DONE 0.0s
+
+#9 [worker build 2/9] WORKDIR /src
+#9 CACHED
+
+#10 [worker build 4/9] RUN go mod download
+#10 CACHED
+
+#11 [worker build 7/9] COPY internal internal
+#11 CACHED
+
+#12 [worker build 3/9] COPY go.mod go.sum ./
+#12 CACHED
+
+#13 [worker build 9/9] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
+#13 CACHED
+
+#14 [worker build 6/9] COPY gen gen
+#14 CACHED
+
+#15 [worker build 8/9] COPY migrations migrations
+#15 CACHED
+
+#16 [worker build 5/9] COPY cmd cmd
+#16 CACHED
+
+#17 [publisher publisher 1/1] COPY --from=build /out/publisher /app
+#17 CACHED
+
+#18 [check check 1/1] COPY --from=build /out/check /app
+#18 CACHED
+
+#19 [scheduler scheduler 1/1] COPY --from=build /out/scheduler /app
+#19 CACHED
+
+#20 [web web 1/1] COPY --from=build /out/web /app
+#20 CACHED
+
+#21 [worker worker 1/1] COPY --from=build /out/worker /app
+#21 CACHED
+
+#22 [api api 1/1] COPY --from=build /out/api /app
+#22 CACHED
+
+#23 [keys keys 1/1] COPY --from=build /out/keys /app
+#23 CACHED
+
+#24 [migrate migrate 1/1] COPY --from=build /out/migrate /app
+#24 CACHED
+
+#25 [testserver testserver 1/1] COPY --from=build /out/testserver /app
+#25 CACHED
+
+#26 [migrate] exporting to image
+#26 exporting layers done
+#26 exporting manifest sha256:33b2e8b0c9d32cb7a4b671a6963f40fc0f654c18c0d930aa678d73f4a17c3a0f done
+#26 exporting config sha256:f403825b289a040ed7f1ca6ef632084d1bd017bd1813b73a4fec3f4b350cdc22 0.0s done
+#26 exporting attestation manifest sha256:fc171b27edc0c4fc072d0ebd132faa4ab7f6d36645cef5fe573f3d11a8f6001a
+#26 exporting attestation manifest sha256:fc171b27edc0c4fc072d0ebd132faa4ab7f6d36645cef5fe573f3d11a8f6001a 0.1s done
+#26 exporting manifest list sha256:46babd9f4995198fdec1c8898cbef2191b73d234c49f97fa8068f39d7bbe4b67 0.0s done
+#26 naming to docker.io/library/jobqueue-migrate:local 0.0s done
+#26 unpacking to docker.io/library/jobqueue-migrate:local
+#26 unpacking to docker.io/library/jobqueue-migrate:local 0.0s done
+#26 DONE 0.3s
+
+#27 [publisher] exporting to image
+#27 exporting layers done
+#27 exporting manifest sha256:787f67f84b21cef4a9a7af7fd6f91d6ed803769b365f2da3f578ef1201457c48 done
+#27 exporting config sha256:e085f4cb71f0f8c64f7636700c065a4c8969b83554772cabbef2cb14ee5667a4 done
+#27 exporting attestation manifest sha256:1f8fbd2448dbd8772c6b0c9e1c9eae30d9419d2bb2a69d76e898ea05105c637c 0.1s done
+#27 exporting manifest list sha256:307c02111a01d63c591d23a55d92cf06d756e1ce7bbca73c71d9cddd562523ac 0.1s done
+#27 naming to docker.io/library/jobqueue-publisher:local 0.0s done
+#27 unpacking to docker.io/library/jobqueue-publisher:local 0.0s done
+#27 DONE 0.3s
+
+#28 [scheduler] exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:dab602aeb51584a23e2333e7cacbd4166738ce173837b05f566690700a8599f8 done
+#28 exporting config sha256:19f6fb1b95f0228612e336e5f8c0f6d2b3540fc10f1419c79be97c2c0abbfb3a done
+#28 exporting attestation manifest sha256:0312f97e943f1a4e1337f59fdd1e181083d9dc5c281a980fc4442f9242b3e5f2 0.1s done
+#28 exporting manifest list sha256:c2a17d0852c43aa0ddb3841514eaa24f646908e6993ad1374110f3787f08a9e2 0.1s done
+#28 naming to docker.io/library/jobqueue-scheduler:local 0.0s done
+#28 unpacking to docker.io/library/jobqueue-scheduler:local 0.0s done
+#28 DONE 0.3s
+
+#29 [check] exporting to image
+#29 exporting layers done
+#29 exporting manifest sha256:f8b581ba2f912c22556d5a620fcd04a2567465945cf276303b3a73ee6b4652cc done
+#29 exporting config sha256:706ac86c1878be768342e639729e066d61205313740668b4a45e37d51c4d1ac5 done
+#29 exporting attestation manifest sha256:b98ecb9230b44db9143b0ca8f0206f60cfc2fdbcafabf2d6e95041eab6a94bf2 0.1s done
+#29 exporting manifest list sha256:6b71af4bd88c54c632ae4e8eaeed6877233463f6073abcee4cfc150c706d73bd 0.1s done
+#29 naming to docker.io/library/jobqueue-check:local 0.0s done
+#29 unpacking to docker.io/library/jobqueue-check:local 0.0s done
+#29 DONE 0.3s
+
+#30 [web] exporting to image
+#30 exporting layers done
+#30 exporting manifest sha256:666afb6c6baecf56cd9738b09629f834e981d7c1ab0481389fc9b61e9e88045b done
+#30 exporting config sha256:a57e9681be45c7b7bfb47360c1bd16ebb2575eb7c90e5952b454a9a20162f00d done
+#30 exporting attestation manifest sha256:de28295e9acf29ba96e238cecc96b4c0338370139f42529b02cbd5af904cebd1 0.1s done
+#30 exporting manifest list sha256:a6e35ec6e37c69c3e347ed1128f60a1a0ee8dff9ee8fdef84ae2baa60504ea16 0.1s done
+#30 naming to docker.io/library/jobqueue-web:local 0.0s done
+#30 unpacking to docker.io/library/jobqueue-web:local 0.0s done
+#30 DONE 0.3s
+
+#31 [api] exporting to image
+#31 exporting layers done
+#31 exporting manifest sha256:2557f20b2dcf6315a52fc8bb2eaf9ba632d87e37c277d077552bf3a1470cd781 done
+#31 exporting config sha256:af503635f2c36397fda63a3b1c3073332c1b49dba0159a96a8130bd17b65e208 done
+#31 exporting attestation manifest sha256:bde2ed3a8fa735422157a61702b48bd274c589b05d40ecd19db0b27bf8c25a0b 0.1s done
+#31 exporting manifest list sha256:757d4cdf439ae068d36282476ef64e3006504904f1a2dba8ba5a2615dff4c5d7 0.1s done
+#31 naming to docker.io/library/jobqueue-api:local 0.0s done
+#31 unpacking to docker.io/library/jobqueue-api:local 0.0s done
+#31 DONE 0.3s
+
+#32 [worker] exporting to image
+#32 exporting layers done
+#32 exporting manifest sha256:392f78b77f2c926f7b9d37ca08bc87831d870ffe4573d657df6b71f12fb80ea6 done
+#32 exporting config sha256:922a1826167ace41c59c205910b8ef4d17a381ef6e4b4cda876fb863ca8a4ce3 done
+#32 exporting attestation manifest sha256:5f2e8d87ed65b8fad66a494a49fcc8298f58b645b9c09ec2c5d11e11a6c468fc 0.1s done
+#32 exporting manifest list sha256:4783aea347fa2ebb0295841bfaf16c7c2496ff9b9d138d5ec48979559359d980 0.1s done
+#32 naming to docker.io/library/jobqueue-worker:local 0.0s done
+#32 unpacking to docker.io/library/jobqueue-worker:local 0.0s done
+#32 DONE 0.3s
+
+#33 [keys] exporting to image
+#33 exporting layers done
+#33 exporting manifest sha256:788ae1096c6884fb3797880800d4ab1a907a4559ca88d756b9f0d4a10cf501d8 done
+#33 exporting config sha256:6d2ee0bca2d4c444bccadf5ba809b593a79c8d8dbd0eb41259c49e23b9f04a28 done
+#33 exporting attestation manifest sha256:06be445a970136fe07a59f5e51fce1c5bb43fed5cd143c1f76d4fb29d3a4ad51 0.1s done
+#33 exporting manifest list sha256:9612450c4e65ef53c54428fbe9c113a3c4eaa3eed39a1542b7824652d73c575c 0.1s done
+#33 naming to docker.io/library/jobqueue-keys:local 0.0s done
+#33 unpacking to docker.io/library/jobqueue-keys:local 0.0s done
+#33 DONE 0.3s
+
+#34 [testserver] exporting to image
+#34 exporting layers done
+#34 exporting manifest sha256:ad66302cc532f6bdcd85e12b625e3071ffa0278e3be554fcfdaa34bb72623799 0.0s done
+#34 exporting config sha256:bcb9dc207bc61dcb0f8bbda9113632c3a09fc422493a477f2bfb0d7ff7e12f35 0.0s done
+#34 exporting attestation manifest sha256:d46f27f38d80a69c5840a64ba0d99eeefddc5d9c6507e6de57859baff7072da7 0.1s done
+#34 exporting manifest list sha256:f0ea9fb58a09716bd3d9e5558273c9f47894e32f9bbc9b400edbb9817c7072dc 0.0s done
+#34 naming to docker.io/library/jobqueue-testserver:local done
+#34 unpacking to docker.io/library/jobqueue-testserver:local 0.0s done
+#34 DONE 0.3s
+
+#35 [certs internal] load metadata for gcr.io/distroless/static-debian13:latest
+#35 DONE 1.0s
+
+#5 [certs internal] load .dockerignore
+#5 transferring context: 90B done
+#5 DONE 0.0s
+
+#7 [certs build 1/9] FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+#7 resolve docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa 0.0s done
+#7 DONE 0.0s
+
+#6 [certs internal] load build context
+#6 transferring context: 4.88kB done
+#6 DONE 0.0s
+
+#36 [certs certs 1/2] FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
+#36 resolve gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a 0.0s done
+#36 DONE 0.0s
+
+#37 [worker] resolving provenance for metadata file
+#37 DONE 0.0s
+
+#38 [migrate] resolving provenance for metadata file
+#38 DONE 0.1s
+
+#39 [publisher] resolving provenance for metadata file
+#39 DONE 0.2s
+
+#40 [testserver] resolving provenance for metadata file
+#40 DONE 0.1s
+
+#41 [keys] resolving provenance for metadata file
+#41 DONE 0.1s
+
+#42 [api] resolving provenance for metadata file
+#42 DONE 0.2s
+
+#43 [web] resolving provenance for metadata file
+#43 DONE 0.2s
+
+#44 [check] resolving provenance for metadata file
+#44 DONE 0.2s
+
+#45 [scheduler] resolving provenance for metadata file
+#45 DONE 0.2s
+
+#13 [certs build 9/9] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
+#13 CACHED
+
+#16 [certs build 5/9] COPY cmd cmd
+#16 CACHED
+
+#11 [certs build 7/9] COPY internal internal
+#11 CACHED
+
+#15 [certs build 8/9] COPY migrations migrations
+#15 CACHED
+
+#12 [certs build 3/9] COPY go.mod go.sum ./
+#12 CACHED
+
+#10 [certs build 4/9] RUN go mod download
+#10 CACHED
+
+#9 [certs build 2/9] WORKDIR /src
+#9 CACHED
+
+#14 [certs build 6/9] COPY gen gen
+#14 CACHED
+
+#46 [certs certs 2/2] COPY --from=build /out/certs /app
+#46 CACHED
+
+#47 [certs] exporting to image
+#47 exporting layers done
+#47 exporting manifest sha256:b46f515c766e8bd3ac067ee32551e20257a4f75794fbd5bf33d15aa0e91e1aae done
+#47 exporting config sha256:0e2548f256c7c1ada79dfd014206cdf9316989f6c4d9bf136e460fdd9a5e1aa0 done
+#47 exporting attestation manifest sha256:5a7e80426bc9bcbc3b21f03c226c93f261507777b7d507a9a8a332f9515324a1 done
+#47 exporting manifest list sha256:282a3146fdd86df648bd30bef6cac7f3208e641b4a8c6f65136ff6aeb22c1779 done
+#47 naming to docker.io/library/jobqueue-certs:local done
+#47 unpacking to docker.io/library/jobqueue-certs:local done
+#47 DONE 0.0s
+
+#48 [certs] resolving provenance for metadata file
+#48 DONE 0.0s
+scripts/bench.sh 1000 600s
+date:      2026-12-26 04:43 UTC
+commit:    ae1aed6
+hardware:  Apple M5 Pro; Docker 29.6.1 with 15 CPUs and 8320815104 bytes of memory
+command:   DISK_MS=3 WATCH=1 K6=0 ANALYZE=1 API_CONNS=20 scripts/bench.sh 1000 600s
+workers:   4 with 8 slots each
+
+row counts refreshed after the warm-up: true
+planned:        1000 a second for 10m0s
+accepted:       600000 of 600000 (1000.0 a second)
+not accepted:   0; 0 more needed a second try
+latency ms:     p50 6.6, p95 8.7, p99 10.7, max 225.1
+  without the generator's own delay: p50 5.9, p99 10.1
+generator late: p99 1.5 ms, max 46.8 ms
+time to start:  p50 0.106 s, p99 0.209 s after acceptance
+backlog clear:  0.3 s after the last submission
+lost:           0 missing, 0 unfinished, 0 dead
+stored without a reply reaching the client: 0
+
+   from   accepted/s   finished/s   backlog at end   p99 ms
+     0s         1000          998              118     13.6
+    60s         1000         1000              107     57.1
+   120s         1000         1000               95     11.3
+   180s         1000         1000              109     14.8
+   240s         1000         1000              105     10.2
+   300s         1000         1000              116      9.6
+   360s         1000         1000              115      9.7
+   420s         1000         1000              102      9.6
+   480s         1000         1000              129      9.6
+   540s         1000         1000              104      9.6
+   600s            0            2                0      0.0
+PASS
+
+CPU, average of the busiest half of the samples (100% is one core):
+     89%  postgres-1
+     28%  api-1
+     18%  kafka-1
+     18%  check
+      8%  worker-4
+      8%  worker-3
+      8%  worker-2
+      8%  worker-1
+      1%  publisher-1
+      0%  web-1
+      0%  testserver-1
+      0%  scheduler-2
+      0%  scheduler-1
+
+What busy PostgreSQL connections were doing (share of samples):
+    81%  LWLock:WALWrite
+     7%  Lock:advisory
+     7%  IO:WalSync
+     3%  running
+     2%  Client:ClientRead
+     0%  LWLock:BufferContent
+     0%  IO:WalWrite
+     0%  IO:WalInitSync
+
+Statements that took the most time:
+  total s    calls  mean ms  statement
+      629   156984     4.01  SELECT pg_advisory_xact_lock($1, tenant) FROM ( SELECT DISTINCT hashtext(tenant_id) AS ten
+       78   602000     0.13  WITH job AS ( UPDATE jobs SET lease_owner = $5, lease_expires_at = $6, updated_at = clock_
+       58   589785     0.10  WITH new AS ( SELECT COALESCE($8::timestamptz, now()) AS run_at, $6::smallint AS priority,
+       44   156984     0.28  WITH due AS ( SELECT id, tenant_id, COALESCE(hold_rank, (run_at + CASE priority WHEN $6 TH
+       17   602000     0.03  INSERT INTO tenants AS t (tenant_id, tokens, refilled_at) VALUES ($1, $2::float8 * $3 - $4
+       17   602000     0.03  SELECT $2 FROM jobs WHERE id = $1 FOR UPDATE
+        1    12215     0.11  WITH new AS ( SELECT COALESCE($8::timestamptz, now()) AS run_at, $6::smallint AS priority,
+        1   602000     0.00  SELECT set_config($1, $2, $3)
+
+Write-ahead log:
+1992 MB written, 1976025 commits, 174548 waits for the disk

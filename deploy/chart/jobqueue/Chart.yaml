@@ -2,7 +2,7 @@ apiVersion: v2
 name: jobqueue
 description: Distributed job queue (gRPC API, outbox publisher, scheduler, workers)
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "0.1.0"
 # The API's preStop uses the native sleep action, which needs no shell.
 kubeVersion: ">=1.30.0-0"

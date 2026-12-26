@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light dark;
+  --line: light-dark(#d0d4da, #3a404a);
+  --quiet: light-dark(#555d68, #a3acb9);
+  --bad: light-dark(#a4161a, #ff8a8a);
+  --good: light-dark(#1b6b34, #7ddb9a);
+  --busy: light-dark(#1d4f9c, #8fbcff);
+}
+body { font: 1rem/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 80rem; padding: 0 1rem 2rem; }
+header { display: flex; justify-content: space-between; align-items: center; min-height: 3.5rem; border-bottom: 1px solid var(--line); }
+header > a { font-weight: 600; text-decoration: none; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.2rem; }
+nav { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+nav a { border: 1px solid var(--line); border-radius: 0.3rem; padding: 0.25rem 0.75rem; }
+nav a[aria-current] { font-weight: 700; border-color: currentColor; text-decoration: none; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+caption, .hint { color: var(--quiet); font-size: 0.9rem; text-align: left; }
+th, td { border-bottom: 1px solid var(--line); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; white-space: nowrap; }
+td.error { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 12rem; }
+th { white-space: normal; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1.5rem; }
+dt { color: var(--quiet); }
+dd { margin: 0; overflow-wrap: anywhere; }
+dd.error { white-space: pre-wrap; }
+.id { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.status { font-weight: 600; }
+.status.succeeded { color: var(--good); }
+.status.dead { color: var(--bad); }
+.status.running { color: var(--busy); }
+.status.cancelled { color: var(--quiet); }
+.message, .notice { border-left: 0.3rem solid var(--bad); padding: 0.5rem 0.75rem; }
+.notice { border-color: var(--good); }
+.pages { display: flex; gap: 1.5rem; }
+button, input { font: inherit; padding: 0.35rem 0.75rem; }
+.signin { display: grid; gap: 0.5rem; max-width: 24rem; }
+@media (max-width: 36rem) {
+  dl { grid-template-columns: 1fr; gap: 0; }
+  dd { margin-bottom: 0.5rem; }
+}

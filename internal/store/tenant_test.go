@@ -59,6 +59,10 @@ func TestRunningLimitHoldsUnderConcurrency(t *testing.T) {
 	var running, done atomic.Int64
 	var mu sync.Mutex
 	var most int64
+	// Closed once the limit is reached. Until then no job ends, so that a slow
+	// machine reaches it too.
+	full := make(chan struct{})
+	reached := sync.OnceFunc(func() { close(full) })
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
@@ -91,7 +95,15 @@ func TestRunningLimitHoldsUnderConcurrency(t *testing.T) {
 				mu.Lock()
 				most = max(most, now)
 				mu.Unlock()
-				time.Sleep(20 * time.Millisecond)
+				if now >= limit {
+					reached()
+				}
+				select {
+				case <-full:
+				case <-ctx.Done():
+					return
+				}
+				time.Sleep(20 * time.Millisecond) // lets others try to pass the limit
 				for _, j := range jobs {
 					running.Add(-1) // first, so that the count is never too high
 					if err := s.Complete(ctx, j.ID, j.FencingToken); err != nil {

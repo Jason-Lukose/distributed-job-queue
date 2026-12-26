@@ -4,14 +4,24 @@ database:
   port: 5432
   user: jobqueue
   name: jobqueue
-  sslmode: require
+  # verify-full checks that the server is the one named in `host`.
+  # The programs refuse to start with anything else, except disable, which is
+  # for tests only.
+  sslmode: verify-full
+  # A Secret whose ca.crt signed PostgreSQL's certificate. Set it to "" to trust
+  # the public certificate authorities instead.
+  caSecret: jobqueue-client-tls
   # A Secret you create first. The chart never contains a password, and the
   # migration hook runs before anything the chart itself could create.
   existingSecret: jobqueue-db
   passwordKey: password
 
 kafka:
-  brokers: kafka:9092
+  # A TLS listener that requires a client certificate.
+  brokers: kafka:9093
+  # A Secret with the client certificate that the publisher, worker, and
+  # migration show (tls.crt, tls.key) and the ca.crt that signed Kafka's.
+  tlsSecret: jobqueue-client-tls
   # Names for normal priority; the others add .high and .low to both.
   topic: jobs.ready
   group: workers
@@ -35,12 +45,6 @@ otel:
   # For example http://jaeger:4317. Tracing is off when empty.
   endpoint: ""
 
-probes:
-  # gRPC probes on the API.
-  grpc: true
-  # /healthz on the metrics port for publisher, scheduler, and worker.
-  http: true
-
 metrics:
   port: 9090
   monitor:
@@ -57,7 +61,15 @@ metrics:
 # For every service, `env` adds extra variables, for example WORKER_LEASE: 60s.
 api:
   replicas: 2
-  port: 50051
+  port: 50052
+  # A Secret with the API's certificate (tls.crt, tls.key) and the ca.crt that
+  # signed it, which the status page trusts. Its names must include the API
+  # Service's, such as jobqueue-api and jobqueue-api.jobqueue.svc.cluster.local.
+  tlsSecret: jobqueue-api-tls
+  # Only for upgrading from a version without login: a second listener on this
+  # port without TLS or API keys, so that old clients keep working meanwhile.
+  # Anyone who can reach it can act as any tenant. 0 means none.
+  insecurePort: 0
   # Time for DNS to drop the pod before it stops accepting calls.
   preStopSeconds: 5
   # preStop, then up to 15 s of draining in the code, plus a margin.
@@ -66,6 +78,28 @@ api:
   resources:
     requests: {cpu: 50m, memory: 32Mi}
     limits: {memory: 128Mi}
+
+# The status page. It is a client of the API: each visitor signs in with an API
+# key. It serves plain HTTP, so reach it with `kubectl port-forward`.
+web:
+  enabled: true
+  port: 8081
+  terminationGracePeriodSeconds: 20
+  env: {}
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 128Mi}
+
+# Who may connect to the chart's pods. Takes effect only if the cluster's network
+# plugin enforces NetworkPolicy.
+networkPolicy:
+  enabled: true
+  # Who may call the API. The default is every pod in the cluster.
+  apiFrom: [{namespaceSelector: {}}]
+  # Who may read metrics, which are not encrypted: Prometheus's namespace.
+  metricsFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
+  # Who else may open the status page. Port forwarding works without this.
+  webFrom: []
 
 publisher:
   replicas: 2
@@ -92,9 +126,15 @@ worker:
     # Kafka gives each partition to one worker, and each topic has 12.
     maxReplicas: 12
     scaleDownDelaySeconds: 120
-    # KEDA counts running jobs with its own login. Create the login and its
-    # Secret first; the migration then lets it read jobs.status and nothing else.
+    # KEDA reads Kafka with the certificate in kafka.tlsSecret. It counts running
+    # jobs with its own database login. Create the login and its Secret first;
+    # the migration then lets it read jobs.status and nothing else.
     database:
+      # KEDA 2.21 has no setting for PostgreSQL's CA. With verify-full and a
+      # private CA, give the KEDA operator PGSSLROOTCERT (see
+      # deploy/local/keda.yaml), or set this to require, which encrypts without
+      # checking who answers. "" means database.sslmode.
+      sslmode: ""
       user: jobqueue_scaler
       existingSecret: jobqueue-scaler
       passwordKey: password

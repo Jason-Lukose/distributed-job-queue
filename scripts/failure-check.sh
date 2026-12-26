@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export COMPOSE_PROJECT_NAME="jobqueue-fail-$1-$2"
-export API_PORT="" # any free port, so runs do not collide
+export API_PORT="" WEB_PORT="" # any free ports, so runs do not collide
 # Short leases finish sooner; few slots keep jobs waiting and running for longer.
 export WORKER_LEASE=5s WORKER_HEARTBEAT=1s WORKER_CONCURRENCY=2
 # How fast F-1 recovers is only worth measuring with the real settings.
@@ -224,7 +224,8 @@ case "$1" in
     ((after > 0)) || die "the worker did not recover"
     ;;
   duplicates)
-    sent="$(compose exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic 'jobs.ready.*' |
+    sent="$(compose exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 \
+      --command-config /etc/kafka-client.properties --topic 'jobs.ready.*' |
       awk -F: '{ n += $3 } END { print n }')"
     jobs="$(sql "SELECT count(*) FROM jobs")"
     echo "messages:              $sent for $jobs jobs"

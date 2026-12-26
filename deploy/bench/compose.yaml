@@ -6,11 +6,19 @@ services:
     environment:
       LD_PRELOAD: /usr/local/lib/slowdisk.so
       DISK_US: "${DISK_US:-0}"
-    # Keeps count of every statement.
-    command: [postgres, "-cshared_preload_libraries=${PG_PRELOAD-pg_stat_statements}"]
   api:
     environment: { DB_MAX_CONNS: "${API_CONNS:-20}" }
   k6:
     image: grafana/k6:2.4.0
     profiles: [tools]
-    volumes: ["./deploy/bench/k6.js:/k6.js:ro", "./proto:/proto:ro"]
+    user: "65532" # the owner of the CA file
+    environment:
+      KEYS: # one API key for each tenant, from scripts/bench.sh
+    volumes:
+      - ./deploy/bench/k6.js:/k6.js:ro
+      - ./proto:/proto:ro
+      - type: volume
+        source: certs
+        target: /certs/ca.crt
+        read_only: true
+        volume: { subpath: client/ca.crt, nocopy: true }

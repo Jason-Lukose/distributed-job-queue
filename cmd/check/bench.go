@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	pb "github.com/Jason-Lukose/distributed-job-queue/gen/jobqueue/v1"
-	"github.com/Jason-Lukose/distributed-job-queue/internal/app"
 	"github.com/Jason-Lukose/distributed-job-queue/internal/loadgen"
 )
 
@@ -25,13 +24,7 @@ const tryFor = 10 * time.Second
 // bench submits small jobs at a fixed rate, waits for the backlog to clear, and
 // looks up every accepted ID in PostgreSQL. It reads the database directly:
 // asking the API for hundreds of thousands of jobs would take too long.
-func (c checker) bench(ctx context.Context, rate int, length time.Duration, analyze bool) error {
-	pool, err := app.OpenDB(ctx, 2)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-
+func (c checker) bench(ctx context.Context, pool *pgxpool.Pool, rate int, length time.Duration, analyze bool) error {
 	// Workers need some seconds to join their consumer groups, and connections
 	// are opened as they are needed. Neither is what this measures.
 	warm := c
@@ -74,6 +67,12 @@ func (c checker) steady(ctx context.Context, pool *pgxpool.Pool, rate int, lengt
 	r := &benchResult{}
 	for i := range max(1, rate/perTenant) {
 		r.tenants = append(r.tenants, c.run+"-"+strconv.Itoa(i))
+	}
+	// Made now, so that making them is not measured.
+	for _, tenant := range r.tenants {
+		if _, err := c.keys.login(ctx, tenant); err != nil {
+			return nil, err
+		}
 	}
 	if err := pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&r.started); err != nil {
 		return nil, err
