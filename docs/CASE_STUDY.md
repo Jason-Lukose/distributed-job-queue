@@ -31,7 +31,7 @@ Speed was measured on a laptop with a simulated slow disk. A real server will di
 | Question | Result |
 |---|---|
 | 1,000 submissions a second for 10 minutes? | All accepted in three runs; median p99 latency [13.8 ms](results/2026-12-25-m5-login-and-tls.md#speed) |
-| Jobs lost in failure tests? | [None in 25 runs](results/2026-12-25-m5-login-and-tls.md#failure-tests): 39,300 accepted, 39,297 succeeded, 3 ended dead after using all their attempts |
+| Jobs lost in failure tests? | [None in 28 runs](results/2026-12-25-m5-login-and-tls.md#failure-tests): 60,300 accepted, 60,294 succeeded, 6 ended dead after using all their attempts |
 
 ## One bottleneck, found and fixed
 
@@ -56,3 +56,9 @@ The fix moved the limit. It did not remove it.
 - Too many submissions [collapse throughput](results/2026-12-25-m4-load.md#what-limits-it-now). The API has 20 database connections and does not refuse calls early.
 - There is one Kafka broker and one PostgreSQL server. [Losing PostgreSQL's disk would lose jobs](results/2026-12-25-m4-failures.md#limits-of-these-tests).
 - A job can [wait behind a busy worker](adr/0008-kafka-consumer-groups.md) while another is idle.
+
+## What I would do next
+
+1. **Refuse calls early when the API is full,** so that too much load is turned away instead of slowing everyone. The 4,000 a second test already shows the problem, so it would also show whether this works.
+2. **Share each wait for the disk among more jobs,** by recording several claims or results in one transaction. Those waits, and claims for one tenant waiting for each other, are [what limits workers now](results/2026-12-25-m4-load.md#what-limits-it-now).
+3. **Run a standby PostgreSQL server,** and test failing over to it under load. Until then, one disk holds every accepted job.

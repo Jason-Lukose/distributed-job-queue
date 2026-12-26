@@ -1,7 +1,7 @@
 # Login and TLS: what they cost, and the failure tests again
 
 - **Date:** 2026-12-25 (the raw files say 2026-12-26 because they use UTC)
-- **Commits:** `ae1aed6` with login and TLS, `a0a1dfb` without; the Kubernetes checks ran on `3f9233e`, which differs from the first only in the CI file. All ran from fresh clones
+- **Commits:** `ae1aed6` with login and TLS, `a0a1dfb` without; the Kubernetes checks ran on `3f9233e`, which differs from the first only in the CI file. The three later upgrades ran on `cf8d499`, on 2026-12-26. All ran from fresh clones
 - **Hardware:** Apple M5 Pro laptop; Docker with 15 CPUs and 8.3 GB of memory. Another project's idle Kubernetes cluster was using about 2 GB of it
 - **Data:** synthetic
 - **Raw output:** [every run](2026-12-25-m5)
@@ -33,7 +33,7 @@ The median p99 with login and TLS is 13.8 ms. It was 9.8 ms in [Milestone 4](202
 
 ## Failure tests
 
-**No accepted job was lost in 25 runs.** Of 39,300 accepted jobs, 39,297 succeeded and 3 ended dead after using all their attempts. The check counts a job that dies for any other reason as wrongly dead, and found none.
+**No accepted job was lost in 28 runs.** Of 60,300 accepted jobs, 60,294 succeeded and 6 ended dead after using all their attempts. The check counts a job that dies for any other reason as wrongly dead, and found none.
 
 | Test | What happens, under steady load | Runs | What was seen |
 |---|---|---|---|
@@ -43,9 +43,10 @@ The median p99 with login and TLS is 13.8 ms. It was 9.8 ms in [Milestone 4](202
 | F-4 | A worker is frozen past its leases | 3 of 3 pass | PostgreSQL refused 1, 2, and 2 late results, and 10 late heartbeats each time |
 | F-5 | Every Kafka message is sent twice | 3 of 3 pass | About 2,600 messages for 1,200 jobs |
 | Also | The lead scheduler is killed; the publisher is killed; Kafka loses all its data | 9 of 9 pass | |
-| F-6 | On Kubernetes, the version **without** login is upgraded to this one, and a node is drained | 1 of 1 pass | 7,500 jobs. See below |
+| F-6 | On Kubernetes, the version **without** login is upgraded to this one, and a node is drained | 3 of 3 pass | 7,500 jobs each time. See below |
+| F-6 | The same, from a version **with** login | 1 of 1 pass | 6,000 jobs. No call failed, and no lease expired |
 
-**The upgrade is not invisible.** PostgreSQL and Kafka restart to accept TLS. 34 calls failed and had to be repeated, and 16 jobs lost their lease and ran again. After PostgreSQL was back, no lease expired. At the end, a client without TLS or a key was refused by the API, PostgreSQL refused a connection without TLS, and Kafka no longer listened without it.
+**The upgrade from the version without login is not invisible.** PostgreSQL and Kafka restart to accept TLS. In each run 34 calls failed and had to be repeated, and 16, 16, and 9 leases expired, so those jobs ran again. After PostgreSQL was back, no lease expired. At the end, a client without TLS or a key was refused by the API, PostgreSQL refused a connection without TLS, and Kafka no longer listened without it.
 
 ## Other checks
 
@@ -53,7 +54,7 @@ The median p99 with login and TLS is 13.8 ms. It was 9.8 ms in [Milestone 4](202
 |---|---|
 | [`make tls-check`](2026-12-25-m5/tls-check.txt) | 18 of 18: unencrypted calls, unknown certificates, and wrong keys are refused; no password or key in the logs |
 | [`make fairness-check`](2026-12-25-m5/fairness-check.txt) | Pass |
-| [Kubernetes](2026-12-25-m5/kubernetes.txt): smoke, network rules, scaling, alerts, upgrade | Pass. 2 to 12 to 2 workers in 290 s; alerts after 33 and 93 s |
+| [Kubernetes](2026-12-25-m5/kubernetes.txt): smoke, network rules, scaling, alerts, and the first upgrade ([the other three](2026-12-25-m5/upgrades.txt)) | Pass. 2 to 12 to 2 workers in 290 s; alerts after 33 and 93 s |
 
 ## What went wrong on the way
 
@@ -62,5 +63,5 @@ The median p99 with login and TLS is 13.8 ms. It was 9.8 ms in [Milestone 4](202
 
 ## Limits
 
-- One upgrade run, not three.
+- The one upgrade from a version with login ran almost the same code before and after, with no database migration. It shows that a rolling upgrade loses nothing, not that a future change will be compatible.
 - One laptop. The two versions were compared at 1,000 submissions a second only.
