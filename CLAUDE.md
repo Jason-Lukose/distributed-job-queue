@@ -7,8 +7,8 @@ It accepts background jobs over gRPC, runs them across many workers, and does no
 
 ## Current status
 
-Milestone: 5, finish locally: built, waiting for Jason to review and merge draft PR 8
-Done: Milestones 1 to 4, merged by 2026-12-25; Milestone 5 (API keys, TLS, status page, README recording, case study, video script). Its acceptance checks passed from fresh clones
+Milestone: none in progress; all five are merged
+Done: Milestones 1 to 5, merged by 2026-12-25. Milestone 5 was finishing locally (API keys, TLS, status page, README recording, case study, video script). Acceptance checks passed from fresh clones
 Next: Jason answers the design quiz, which is owed for every milestone, and records the video from `docs/DEMO_SCRIPT.md`. No further milestone is planned
 Known issues:
 - Workers finish about 1,200 to 1,600 small jobs a second; above that a backlog grows
