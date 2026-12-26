@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>Sign in</h1>
+<form method="post" action="/login" class="signin">
+<label for="key">API key</label>
+<input type="password" id="key" name="key" required autocomplete="off" spellcheck="false">
+<button type="submit">Sign in</button>
+</form>
+<p class="hint">The key decides which tenant's jobs you see. It is kept in a cookie until you sign out or close the browser.</p>
+{{end}}
